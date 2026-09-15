@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:17.11-bookworm@sha256:639ab7ceb90e13123085b741fb31ef493fba25463002f6da665352e7b534b652
+    # wal_level=logical: logical decoding (CDC). track_commit_timestamp: the
+    # correctness comparison uses commit times to tell missed from misapplied.
+    command: postgres -c wal_level=logical -c track_commit_timestamp=on
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: etl
+    healthcheck:
+      test: pg_isready -U postgres -d etl
+      interval: 2s
+      retries: 30
+
+  runner:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db/etl
+    volumes:
+      - ./results:/app/results
