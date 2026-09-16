@@ -5,6 +5,39 @@ import psycopg
 # Docker Compose sets DATABASE_URL; the default is the local dev instance (see README).
 DSN = os.environ.get("DATABASE_URL", "postgresql://postgres@localhost:5433/postgres")
 
+# a, b: short nullable text (NULL-valued / delimiter-bearing). big: wide text, stored out of line (TOAST).
+SCHEMA = """
+drop schema if exists src cascade;
+drop schema if exists tgt cascade;
+create schema src;
+create schema tgt;
+create table src.items (
+    id         bigint primary key,
+    a          text,
+    b          text,
+    amount     integer not null,
+    big        text not null,
+    is_deleted boolean not null default false,
+    updated_at timestamptz not null default clock_timestamp()
+);
+-- No NOT NULL on the target: a strategy that writes a wrong value must fail silently, not with an error.
+create table tgt.items (
+    id         bigint primary key,
+    a          text,
+    b          text,
+    amount     integer,
+    big        text,
+    is_deleted boolean,
+    updated_at timestamptz
+);
+"""
+
 
 def connect(**kw):
     return psycopg.connect(DSN, **kw)
+
+
+def reset(conn):
+    """Drop and recreate empty source and target tables."""
+    conn.execute(SCHEMA)
+    conn.commit()

@@ -7,7 +7,7 @@ An independent empirical study: a systematic, reproducible characterization of w
 Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 
 - [x] 1. Docker Compose + PostgreSQL (`wal_level=logical`)
-- [ ] 2. Seeded synthetic data generator
+- [x] 2. Seeded synthetic data generator
 - [ ] 3. Full reload + correctness comparison
 - [ ] 4. Row hashing (three encodings)
 - [ ] 5. Timestamp detection (stamping and lookback variants)
