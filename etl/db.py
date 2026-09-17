@@ -5,6 +5,8 @@ import psycopg
 # Docker Compose sets DATABASE_URL; the default is the local dev instance (see README).
 DSN = os.environ.get("DATABASE_URL", "postgresql://postgres@localhost:5433/postgres")
 
+COLS = ("id", "a", "b", "amount", "big", "is_deleted", "updated_at")
+
 # a, b: short nullable text (NULL-valued / delimiter-bearing). big: wide text, stored out of line (TOAST).
 SCHEMA = """
 drop schema if exists src cascade;

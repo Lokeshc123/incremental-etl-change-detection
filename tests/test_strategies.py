@@ -1,0 +1,68 @@
+import unittest
+
+from etl.compare import compare
+from etl.db import connect, reset
+from etl.gen import Gen, apply, load
+from etl.strategies import full_reload
+
+CLEAN = {"missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.conn = connect()
+        self.addCleanup(self.conn.close)
+        reset(self.conn)
+        self.gen = Gen()
+        load(self.conn, self.gen, 300)
+        self.conn.commit()
+
+    def sql(self, statement):
+        self.conn.execute(statement)
+        self.conn.commit()
+
+
+class TestCompare(Base):
+    def setUp(self):
+        super().setUp()
+        full_reload(self.conn)
+
+    def test_identical_tables_are_clean(self):
+        self.assertEqual(compare(self.conn), CLEAN)
+
+    def test_each_kind_of_disagreement_is_classified(self):
+        self.sql("delete from tgt.items where id = 1")  # target lacks a source row
+        self.sql("delete from src.items where id = 2")  # target keeps a deleted row
+        self.sql("update src.items set amount = amount + 1 where id = 3")  # target is stale
+        self.sql("update src.items set is_deleted = true where id = 4")  # soft delete counts as an update
+        self.sql("update src.items set amount = amount + 1 where id = 5")
+        self.sql("update tgt.items set amount = -1 where id = 5")  # written after the change, but wrong
+        self.assertEqual(
+            compare(self.conn), {"missed_insert": 1, "missed_delete": 1, "missed_update": 2, "misapplied": 1}
+        )
+
+    def test_null_differences_are_seen(self):
+        self.sql("update src.items set a = null, b = 'x' where id = 1")
+        self.sql("update tgt.items set a = 'x', b = null where id = 1")
+        self.assertEqual(compare(self.conn)["misapplied"], 1)
+
+
+class TestStrategies(Base):
+    """Every strategy must leave the target identical to the source under normal conditions."""
+
+    def check(self, sync):
+        sync(self.conn)
+        self.assertEqual(compare(self.conn), CLEAN)
+        for _ in range(3):
+            apply(self.conn, self.gen.changes(150))
+            self.conn.commit()
+            self.assertNotEqual(compare(self.conn), CLEAN)  # the changes are visible to the comparison
+            sync(self.conn)
+            self.assertEqual(compare(self.conn), CLEAN)
+
+    def test_full_reload(self):
+        self.check(full_reload)
+
+
+if __name__ == "__main__":
+    unittest.main()
