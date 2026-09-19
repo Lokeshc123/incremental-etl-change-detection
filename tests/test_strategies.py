@@ -1,9 +1,10 @@
 import unittest
+from functools import partial
 
 from etl.compare import compare
 from etl.db import connect, reset
 from etl.gen import Gen, apply, load
-from etl.strategies import full_reload
+from etl.strategies import ENCODINGS, full_reload, hash_sync
 
 CLEAN = {"missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
 
@@ -62,6 +63,38 @@ class TestStrategies(Base):
 
     def test_full_reload(self):
         self.check(full_reload)
+
+    def test_hash_sync(self):
+        for encoding in ENCODINGS:
+            with self.subTest(encoding):
+                self.sql("truncate tgt.items")
+                self.check(partial(hash_sync, encoding=encoding))
+
+    def test_hash_sync_rewrites_only_changed_rows(self):
+        hash_sync(self.conn)
+        apply(self.conn, [("update", {"id": 7, "a": "x", "b": None, "amount": 1})])
+        self.conn.commit()
+        before = self.conn.execute("select max(xmin::text::bigint) from tgt.items").fetchone()[0]
+        hash_sync(self.conn)
+        rewritten = self.conn.execute(
+            "select array_agg(id) from tgt.items where xmin::text::bigint > %s", [before]
+        ).fetchone()[0]
+        self.assertEqual(rewritten, [7])
+
+    def test_encodings_are_the_ones_named(self):
+        """naive collides on a NULL shift, sentinel on a delimiter shift, injective on neither."""
+        def same(encoding, x, y):
+            return self.conn.execute(
+                f"select count(distinct {ENCODINGS[encoding]}) = 1 from (values"
+                " (%s, %s, 1, 'z', false), (%s, %s, 1, 'z', false)) v(a, b, amount, big, is_deleted)",
+                [*x, *y],
+            ).fetchone()[0]
+
+        null_shift = ("a", None), (None, "a")
+        delim_shift = ("a-b", "c"), ("a", "b-c")
+        self.assertEqual([same("naive", *null_shift), same("naive", *delim_shift)], [True, False])
+        self.assertEqual([same("sentinel", *null_shift), same("sentinel", *delim_shift)], [False, True])
+        self.assertEqual([same("injective", *null_shift), same("injective", *delim_shift)], [False, False])
 
 
 if __name__ == "__main__":

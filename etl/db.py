@@ -30,7 +30,8 @@ create table tgt.items (
     amount     integer,
     big        text,
     is_deleted boolean,
-    updated_at timestamptz
+    updated_at timestamptz,
+    row_hash   text  -- bookkeeping for the hashing strategy; not part of the comparison
 );
 """
 

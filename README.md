@@ -9,7 +9,7 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 - [x] 1. Docker Compose + PostgreSQL (`wal_level=logical`)
 - [x] 2. Seeded synthetic data generator
 - [x] 3. Full reload + correctness comparison
-- [ ] 4. Row hashing (three encodings)
+- [x] 4. Row hashing (three encodings)
 - [ ] 5. Timestamp detection (stamping and lookback variants)
 - [ ] 6. Log-based CDC
 - [ ] 7. Experiment runner, then the adversarial conditions
