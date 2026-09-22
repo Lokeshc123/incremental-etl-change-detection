@@ -33,6 +33,9 @@ create table tgt.items (
     updated_at timestamptz,
     row_hash   text  -- bookkeeping for the hashing strategy; not part of the comparison
 );
+-- Timestamp detection: without this index every extraction is a full scan of the source.
+create index on src.items (updated_at);
+create table tgt.watermark as select '-infinity'::timestamptz as ts;
 """
 
 

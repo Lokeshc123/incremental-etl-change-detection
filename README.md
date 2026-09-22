@@ -10,7 +10,7 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 - [x] 2. Seeded synthetic data generator
 - [x] 3. Full reload + correctness comparison
 - [x] 4. Row hashing (three encodings)
-- [ ] 5. Timestamp detection (stamping and lookback variants)
+- [x] 5. Timestamp detection (stamping and lookback variants). The stretch snapshot-xmin watermark is not built.
 - [ ] 6. Log-based CDC
 - [ ] 7. Experiment runner, then the adversarial conditions
 - [ ] Write-up, including threats to validity (mandatory)

@@ -38,3 +38,22 @@ def hash_sync(conn, encoding="injective"):
         on conflict (id) do update set {_set}, row_hash = excluded.row_hash
     """)
     conn.commit()
+
+
+def timestamp_sync(conn, lookback="0 seconds"):
+    """Upsert source rows stamped after (watermark - lookback), then move the watermark to the newest stamp seen.
+
+    One statement, one snapshot. How the source stamps updated_at (now() or clock_timestamp()) is the
+    writer's choice, see gen.apply. Hard deletes leave no row to find, so they are never picked up.
+    """
+    conn.execute(f"""
+        with s as (
+            select {_cols} from src.items
+            where updated_at > (select ts from tgt.watermark) - %s::interval
+        ), up as (
+            insert into tgt.items ({_cols}) select * from s
+            on conflict (id) do update set {_set}
+        )
+        update tgt.watermark set ts = greatest(ts, (select max(updated_at) from s))
+    """, [lookback])
+    conn.commit()
