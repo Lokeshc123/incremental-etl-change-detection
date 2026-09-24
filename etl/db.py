@@ -8,7 +8,11 @@ DSN = os.environ.get("DATABASE_URL", "postgresql://postgres@localhost:5433/postg
 COLS = ("id", "a", "b", "amount", "big", "is_deleted", "updated_at")
 
 # a, b: short nullable text (NULL-valued / delimiter-bearing). big: wide text, stored out of line (TOAST).
-SCHEMA = """
+SLOT, PUB = "etl_slot", "etl_pub"  # logical replication slot and publication, created by cdc.cdc_setup
+
+SCHEMA = f"""
+select pg_drop_replication_slot(slot_name) from pg_replication_slots where slot_name = '{SLOT}';
+drop publication if exists {PUB};
 drop schema if exists src cascade;
 drop schema if exists tgt cascade;
 create schema src;

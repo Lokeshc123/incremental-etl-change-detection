@@ -11,12 +11,13 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 - [x] 3. Full reload + correctness comparison
 - [x] 4. Row hashing (three encodings)
 - [x] 5. Timestamp detection (stamping and lookback variants). The stretch snapshot-xmin watermark is not built.
-- [ ] 6. Log-based CDC
+- [x] 6. Log-based CDC
 - [ ] 7. Experiment runner, then the adversarial conditions
 - [ ] Write-up, including threats to validity (mandatory)
 
 Open items:
 
+- H4 wording needs a decision. With `pgoutput`, the new-row image marks an untouched TOASTed column as unchanged under `REPLICA IDENTITY FULL` as well as `DEFAULT`; under `FULL` the value is in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL`. An applier that reads only the new-row image would still write a wrong value under `FULL`.
 - The Docker Compose path has not been run yet: the development machine has no Docker. Tests so far ran against the local dev instance described below. Run `docker compose run --rm --build runner` once on a machine with Docker before trusting it.
 
 ## Run
@@ -38,6 +39,16 @@ pg_ctl -D .pgdata -l .pgdata/server.log start
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
 .venv/Scripts/python -m unittest discover -v -s tests
 ```
+
+## Design decisions that shape the measurements
+
+These belong in the write-up (method and threats to validity).
+
+- **Layout.** `src.items` and `tgt.items` live in one database. Columns: `id`, `a`, `b` (short nullable text), `amount`, `big` (about 3 kB of text, stored out of line), `is_deleted`, `updated_at`.
+- **Correctness comparison** (`etl/compare.py`). One statement diffs target against source at one snapshot. A wrong target row counts as *misapplied* if the strategy wrote it after the source row's last change committed, otherwise as *missed*. Counts are rows left wrong at comparison time, not change events.
+- **Row hashing** hashes the data columns but not `updated_at`: hashing the timestamp would hide every encoding collision. The stored hash is compared, so the target is not re-read in full.
+- **Timestamp detection** takes rows with `updated_at > watermark - lookback` and moves the watermark to the newest stamp seen. The source has an index on `updated_at`.
+- **CDC** reads `pgoutput` messages from a logical replication slot through SQL and applies them one row at a time from Python, while the other strategies are single set-based SQL statements. Runtime comparisons across that boundary include client overhead.
 
 ## Research questions
 

@@ -1,6 +1,7 @@
 import unittest
 from functools import partial
 
+from etl.cdc import cdc_setup, cdc_sync
 from etl.compare import compare
 from etl.db import connect, reset
 from etl.gen import MIX, Gen, apply, load
@@ -14,6 +15,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.conn = connect()
         self.addCleanup(self.conn.close)
+        self.addCleanup(reset, self.conn)  # drops the replication slot, which would otherwise pin WAL
         reset(self.conn)
         self.gen = Gen()
         load(self.conn, self.gen, 300)
@@ -106,6 +108,28 @@ class TestStrategies(Base):
         self.assertEqual(compare(self.conn), {**CLEAN, "missed_update": 1})
         timestamp_sync(self.conn, lookback="6 seconds")
         self.assertEqual(compare(self.conn), CLEAN)
+
+    def test_cdc_sync(self):
+        for identity, toast_aware in ("default", True), ("full", True), ("full", False):
+            with self.subTest(identity=identity, toast_aware=toast_aware):
+                reset(self.conn)
+                self.gen = Gen()
+                load(self.conn, self.gen, 300)
+                self.conn.commit()
+                cdc_setup(self.conn, identity)
+                self.check(partial(cdc_sync, toast_aware=toast_aware))
+
+    def test_cdc_naive_applier_loses_unchanged_toast_under_default_identity(self):
+        cdc_setup(self.conn, "default")
+        changes = self.gen.changes(150)
+        touched = {p["id"] for kind, p in changes if kind in ("update", "soft_delete")}
+        touched -= {p["id"] for kind, p in changes if kind == "delete"}
+        apply(self.conn, changes)
+        self.conn.commit()
+        cdc_sync(self.conn, toast_aware=False)
+        self.assertEqual(compare(self.conn), {**CLEAN, "misapplied": len(touched)})
+        wrong = self.conn.execute("select count(*) from tgt.items where big is null").fetchone()[0]
+        self.assertEqual(wrong, len(touched))
 
     def test_encodings_are_the_ones_named(self):
         """naive collides on a NULL shift, sentinel on a delimiter shift, injective on neither."""
