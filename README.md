@@ -12,13 +12,16 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 - [x] 4. Row hashing (three encodings)
 - [x] 5. Timestamp detection (stamping and lookback variants). The stretch snapshot-xmin watermark is not built.
 - [x] 6. Log-based CDC
-- [ ] 7. Experiment runner, then the adversarial conditions
-- [ ] Write-up, including threats to validity (mandatory)
+- [x] 7. Experiment runner, then the adversarial conditions
+- [ ] Run the full grids under Docker Compose
+- [ ] Write-up, including threats to validity (mandatory). Draft: `REPORT.md`
 
 Open items:
 
 - H4 wording needs a decision. With `pgoutput`, the new-row image marks an untouched TOASTed column as unchanged under `REPLICA IDENTITY FULL` as well as `DEFAULT`; under `FULL` the value is in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL`. An applier that reads only the new-row image would still write a wrong value under `FULL`.
-- The Docker Compose path has not been run yet: the development machine has no Docker. Tests so far ran against the local dev instance described below. Run `docker compose run --rm --build runner` once on a machine with Docker before trusting it.
+- The Docker Compose path has not been run yet: the development machine has no Docker. Tests and smoke runs so far used the local dev instance described below. Nothing under Docker has been executed, including the server CPU-time reading, which needs Linux.
+- The default `cost` grid goes up to 1,000,000 rows (about 3.3 GB each for source and target). Shrink `sizes` in `etl/run.py` if the machine cannot hold that.
+- `results/` is in `.gitignore`. Decide whether raw results are committed.
 
 ## Run
 
@@ -26,7 +29,23 @@ Open items:
 docker compose run --rm --build runner
 ```
 
-This builds the runner image, starts PostgreSQL 17.11 with `wal_level=logical` and `track_commit_timestamp=on`, and runs the test suite. Image digests and Python package versions are pinned in `docker-compose.yml`, `Dockerfile` and `requirements.txt`.
+This builds the runner image, starts PostgreSQL 17.11 with `wal_level=logical` and `track_commit_timestamp=on`, and runs every experiment at full size. Image digests and Python package versions are pinned in `docker-compose.yml`, `Dockerfile` and `requirements.txt`.
+
+```
+docker compose run --rm runner python -m etl.run --quick              # small grids: smoke-test the harness
+docker compose run --rm runner python -m etl.run matrix late_commit   # chosen experiments
+docker compose run --rm runner python -m unittest discover -s tests   # test suite (about 80 s)
+```
+
+Each run creates `results/raw/<UTC timestamp>_<experiment>/` with `config.json` (parameters, seed, versions, server settings) and `results.jsonl` (one measurement per line). A run never writes into an existing directory.
+
+| Experiment | Answers | What it does |
+| --- | --- | --- |
+| `matrix` | RQ1, H2, H4 | Every condition against every strategy; counts missed and misapplied rows after a final sync. |
+| `late_commit` | H1, RQ3 | Timestamp detection while transactions stay open after stamping; sweeps stamp expression, time before the write, hold time, extraction interval and lookback. |
+| `cost` | RQ2, H3, cost side of H2 and H4 | Table size by churn by strategy; runtime, rows read and written, buffer traffic, CPU time, WAL volume. |
+
+Conditions in `matrix`: `baseline`, `hard_delete`, `soft_delete`, `unchanged_toast`, `same_timestamp`, `clock_skew_ahead`, `clock_skew_behind`, `out_of_order`, `null_shift`, `delim_shift`, `long_tx`. Their definitions are in `etl/run.py`.
 
 ### Without Docker (development only)
 
@@ -38,6 +57,7 @@ initdb -D .pgdata -U postgres -A trust -E UTF8 --locale=C
 pg_ctl -D .pgdata -l .pgdata/server.log start
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
 .venv/Scripts/python -m unittest discover -v -s tests
+.venv/Scripts/python -m etl.run --quick
 ```
 
 ## Design decisions that shape the measurements
@@ -46,7 +66,7 @@ These belong in the write-up (method and threats to validity).
 
 - **Layout.** `src.items` and `tgt.items` live in one database. Columns: `id`, `a`, `b` (short nullable text), `amount`, `big` (about 3 kB of text, stored out of line), `is_deleted`, `updated_at`.
 - **Correctness comparison** (`etl/compare.py`). One statement diffs target against source at one snapshot. A wrong target row counts as *misapplied* if the strategy wrote it after the source row's last change committed, otherwise as *missed*. Counts are rows left wrong at comparison time, not change events.
-- **Row hashing** hashes the data columns but not `updated_at`: hashing the timestamp would hide every encoding collision. The stored hash is compared, so the target is not re-read in full.
+- **Row hashing** hashes the data columns but not `updated_at`: hashing the timestamp would hide every encoding collision. The stored hash is compared, so the target is not re-read in full. An update that leaves every hashed column as it was is therefore invisible to hashing; the target keeps the old `updated_at` and the comparison counts the row as missed. The generator produces such an update with probability of about 1e-7.
 - **Timestamp detection** takes rows with `updated_at > watermark - lookback` and moves the watermark to the newest stamp seen. The source has an index on `updated_at`.
 - **CDC** reads `pgoutput` messages from a logical replication slot through SQL and applies them one row at a time from Python, while the other strategies are single set-based SQL statements. Runtime comparisons across that boundary include client overhead.
 

@@ -14,6 +14,7 @@ services:
 
   runner:
     build: .
+    pid: "service:db"  # lets the runner read the server process's CPU time from /proc
     depends_on:
       db:
         condition: service_healthy

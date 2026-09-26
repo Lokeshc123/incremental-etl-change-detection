@@ -44,7 +44,8 @@ create table tgt.watermark as select '-infinity'::timestamptz as ts;
 
 
 def connect(**kw):
-    return psycopg.connect(DSN, **kw)
+    # No parallel workers: a statement's CPU time then belongs to one backend process, which run.measure reads.
+    return psycopg.connect(DSN, options="-c max_parallel_workers_per_gather=0", **kw)
 
 
 def reset(conn):

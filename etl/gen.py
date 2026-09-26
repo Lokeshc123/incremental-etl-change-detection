@@ -32,6 +32,10 @@ class Gen:
         self.next_id += 1
         return row
 
+    def updates(self, n):
+        """Updates of n distinct live rows."""
+        return [("update", {"id": i, **self._values()}) for i in self.rng.sample(self.live, n)]
+
     def changes(self, n, mix=MIX):
         """n changes as (kind, params), to be applied in order. Updates leave `big` untouched."""
         r, out = self.rng, []
@@ -72,3 +76,21 @@ def apply(conn, changes, stamp="clock_timestamp()"):
     with conn.pipeline(), conn.cursor() as cur:
         for kind, params in changes:
             cur.execute(_SQL[kind].format(stamp=stamp), params)
+
+
+_SHIFT = {
+    # (v, NULL) <-> (NULL, v)
+    "null": "update src.items set a = b, b = a, updated_at = {stamp} where id in ("
+            " select id from src.items where (a is null) <> (b is null) and not is_deleted order by id limit %s)",
+    # ('x-y', 'z') -> ('x', 'y-z'), for whichever of the two delimiters the value holds
+    "delim": "update src.items i set a = split_part(i.a, d, 1), b = split_part(i.a, d, 2) || d || i.b,"
+             " updated_at = {stamp}"
+             " from (select id, substring(a from '[-|]') as d from src.items"
+             "       where a ~ '[-|]' and b is not null and not is_deleted order by id limit %s) e"
+             " where i.id = e.id",
+}
+
+
+def shift(conn, kind, n, stamp="clock_timestamp()"):
+    """Adversarial update: move a value across the a/b boundary in up to n eligible rows. Returns rows changed."""
+    return conn.execute(_SHIFT[kind].format(stamp=stamp), [n]).rowcount
