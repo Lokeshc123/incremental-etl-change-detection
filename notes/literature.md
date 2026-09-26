@@ -74,3 +74,28 @@ assumptions about the source data are violated.
 Instead of simply asking whether CDC is faster than full loading,
 I should investigate the trade-off between change-detection
 correctness and processing cost under different source conditions.
+
+## Paper 4: Formalizing ETL Jobs for Incremental Loading of Data Warehouses
+
+### What I Understood
+
+The paper discusses incremental loading as an alternative to
+processing the complete dataset.
+
+Incremental loading is particularly useful when only a relatively
+small amount of data changes.
+
+### Important Observation
+
+The usefulness of incremental processing depends on the amount and
+nature of the changes in the source data.
+
+### Connection to My Project
+
+This supports the idea that the amount of changed data is an
+important factor when comparing incremental processing with
+full loading.
+
+However, this paper does not give me a sufficiently new answer
+about the correctness and failure modes of different
+change-detection strategies.
