@@ -99,3 +99,28 @@ full loading.
 However, this paper does not give me a sufficiently new answer
 about the correctness and failure modes of different
 change-detection strategies.
+
+## Paper 5: Modification of Timestamped CDC in RDBMS
+
+### What I Understood
+
+Timestamp-based CDC can identify rows that have been inserted or
+updated using timestamps.
+
+However, deletion creates a problem. Once a row is deleted, the
+row and its timestamp are no longer available for the timestamp
+based CDC process.
+
+The paper proposes a modification to account for deleted rows.
+
+### Important Observation
+
+A change-detection method can work correctly for some types of
+changes but fail to detect other types of changes.
+
+### Connection to My Project
+
+This supports the idea that correctness should be evaluated
+separately for different change types, such as inserts, updates,
+and deletes.
+
