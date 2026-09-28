@@ -1,4 +1,4 @@
-# incremental-etl-change-detection
+# Incremental-Etl-Change-Detection
 
 An empirical study of correctness and cost trade-offs between incremental ETL change-detection strategies in PostgreSQL. It focuses on **silent failures**: cases where changes in the source are missed or misapplied and nothing raises an error.
 
