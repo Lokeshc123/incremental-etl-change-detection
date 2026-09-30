@@ -19,9 +19,9 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 Open items:
 
 - H4 wording needs a decision. With `pgoutput`, the new-row image marks an untouched TOASTed column as unchanged under `REPLICA IDENTITY FULL` as well as `DEFAULT`; under `FULL` the value is in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL`. An applier that reads only the new-row image would still write a wrong value under `FULL`.
-- The Docker Compose path has not been run yet: the development machine has no Docker. Tests and smoke runs so far used the local dev instance described below. Nothing under Docker has been executed, including the server CPU-time reading, which needs Linux.
+- Under Docker Compose the test suite passes and a `--quick` cost run records server CPU time. The full grids have not completed under Docker yet.
 - The default `cost` grid goes up to 1,000,000 rows (about 3.3 GB each for source and target). Shrink `sizes` in `etl/run.py` if the machine cannot hold that.
-- `results/` is in `.gitignore`. Decide whether raw results are committed.
+- Raw results under `results/raw/` are committed, except `--quick` smoke runs. Runs made on the Windows dev instance are kept in `results/dev/`, which is not committed and not for the write-up.
 
 ## Run
 

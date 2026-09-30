@@ -1,4 +1,7 @@
 .venv/
 .pgdata/
 __pycache__/
-results/
+# Raw results are committed. Smoke runs and logs are not.
+results/raw/*_quick/
+results/*.log
+results/dev/
