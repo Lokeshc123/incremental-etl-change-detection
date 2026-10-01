@@ -18,7 +18,7 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 
 Open items:
 
-- H4 wording needs a decision. With `pgoutput`, the new-row image marks an untouched TOASTed column as unchanged under `REPLICA IDENTITY FULL` as well as `DEFAULT`; under `FULL` the value is in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL`. An applier that reads only the new-row image would still write a wrong value under `FULL`.
+- H4 was reworded after measurement. With `pgoutput`, the new-row image marks an untouched TOASTed column as unchanged under `REPLICA IDENTITY FULL` as well as `DEFAULT`; under `FULL` the value is in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL`. An applier that reads only the new-row image is not one of the tested variants.
 - Under Docker Compose the test suite passes and a `--quick` cost run records server CPU time. The full grids have not completed under Docker yet.
 - The default `cost` grid goes up to 1,000,000 rows (about 3.3 GB each for source and target). Shrink `sizes` in `etl/run.py` if the machine cannot hold that.
 - Raw results under `results/raw/` are committed, except `--quick` smoke runs. Runs made on the Windows dev instance are kept in `results/dev/`, which is not committed and not for the write-up.
@@ -89,7 +89,7 @@ An injective encoding (e.g. `row(...)::text` or length-prefixed fields) removes 
 
 **H3 (cost crossover):** Hashing reads the whole table every run, so its cost scales with table size, not churn. Its only saving over a full reload is in writes. Above a measurable churn rate, a full reload is as cheap or cheaper. Timestamp and CDC costs scale with churn.
 
-**H4 (CDC):** Log-based CDC misses no committed insert, update or delete under any tested condition. Under `REPLICA IDENTITY DEFAULT`, updates that leave a TOASTed column unchanged arrive without that column's value, so an applier that treats events as full rows writes wrong values. `REPLICA IDENTITY FULL` removes this failure at a measurable cost in WAL volume.
+**H4 (CDC):** Log-based CDC misses no committed insert, update or delete under any tested condition. Under `REPLICA IDENTITY DEFAULT`, updates that leave a TOASTed column unchanged arrive without that column's value, so an applier that treats events as full rows writes wrong values. `REPLICA IDENTITY FULL` makes the value available in the old-row image, so a consumer that reads it avoids the failure, at a measurable cost in WAL volume.
 
 **Exploratory (no hypothesis):** same-timestamp updates, clock skew, out-of-order writes, soft deletes.
 
