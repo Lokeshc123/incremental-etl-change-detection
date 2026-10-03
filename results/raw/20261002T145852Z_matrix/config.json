@@ -1,0 +1,52 @@
+{
+  "experiment": "matrix",
+  "quick": false,
+  "seed": 20260101,
+  "params": {
+    "n": 2000,
+    "k": 200,
+    "conditions": [
+      "baseline",
+      "hard_delete",
+      "soft_delete",
+      "unchanged_toast",
+      "same_timestamp",
+      "clock_skew_ahead",
+      "clock_skew_behind",
+      "out_of_order",
+      "null_shift",
+      "delim_shift",
+      "long_tx"
+    ],
+    "strategies": [
+      "full_reload",
+      "hash_naive",
+      "hash_sentinel",
+      "hash_injective",
+      "ts_now",
+      "ts_clock",
+      "ts_clock_lookback10s",
+      "cdc_default_naive",
+      "cdc_default_aware",
+      "cdc_full_naive",
+      "cdc_full_aware"
+    ]
+  },
+  "postgres": "PostgreSQL 17.11 (Debian 17.11-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+  "settings": {
+    "autovacuum": "on",
+    "default_toast_compression": "pglz",
+    "fsync": "on",
+    "max_parallel_workers_per_gather": "0",
+    "max_wal_size": "1024",
+    "shared_buffers": "16384",
+    "synchronous_commit": "on",
+    "track_commit_timestamp": "on",
+    "wal_level": "logical",
+    "work_mem": "4096"
+  },
+  "python": "3.11.9",
+  "psycopg": "3.3.6",
+  "libpq": 180006,
+  "platform": "Linux-5.15.167.4-microsoft-standard-WSL2-x86_64-with-glibc2.36"
+}
