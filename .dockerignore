@@ -3,3 +3,4 @@
 .git/
 results/
 **/__pycache__/
+*.pem

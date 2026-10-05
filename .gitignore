@@ -6,3 +6,4 @@ results/raw/*_quick/
 results/*.log
 results/dev/
 results/incomplete/
+*.pem
