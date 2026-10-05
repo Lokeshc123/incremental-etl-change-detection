@@ -19,7 +19,7 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 Open items:
 
 - H4 was reworded after measurement. With `pgoutput`, the new-row image marks an untouched TOASTed column as unchanged under `REPLICA IDENTITY FULL` as well as `DEFAULT`; under `FULL` the value is in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL`. An applier that reads only the new-row image is not one of the tested variants.
-- Under Docker Compose the test suite passes and a `--quick` cost run records server CPU time. The full grids have not completed under Docker yet.
+- Under Docker Compose the test suite passes and a `--quick` cost run records server CPU time. The full grids are being run on an Azure `Standard_D4s_v5` VM (4 vCPU, 16 GB, Ubuntu 24.04, Docker 29.1.3 from the Ubuntu archive). `results/raw/20261002T145852Z_matrix` is an earlier laptop run under Docker Desktop; the write-up should use the VM runs.
 - The default `cost` grid goes up to 1,000,000 rows (about 3.3 GB each for source and target). Shrink `sizes` in `etl/run.py` if the machine cannot hold that.
 - Raw results under `results/raw/` are committed, except `--quick` smoke runs. Runs made on the Windows dev instance are kept in `results/dev/`, which is not committed and not for the write-up.
 
