@@ -45,6 +45,12 @@ class TestCompare(Base):
             compare(self.conn), {"missed_insert": 1, "missed_delete": 1, "missed_update": 2, "misapplied": 1}
         )
 
+    def test_stale_row_written_after_the_change_committed_is_missed(self):
+        """A sync that read the old version and committed after the change did not see the change."""
+        self.sql("update src.items set amount = amount + 1, updated_at = clock_timestamp() where id = 6")
+        self.sql("update tgt.items set amount = amount where id = 6")  # old values, later commit
+        self.assertEqual(compare(self.conn), {**CLEAN, "missed_update": 1})
+
     def test_null_differences_are_seen(self):
         self.sql("update src.items set a = null, b = 'x' where id = 1")
         self.sql("update tgt.items set a = 'x', b = null where id = 1")

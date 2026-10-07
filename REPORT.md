@@ -19,7 +19,7 @@ RQ1 to RQ3 and hypotheses H1 to H4 are stated in `README.md` and are not repeate
 | Timestamp | source stamps with `now()` or `clock_timestamp()`; lookback window | Takes rows with `updated_at > watermark - lookback`; the watermark is the newest stamp seen. |
 | Log-based CDC | `REPLICA IDENTITY DEFAULT` or `FULL`; naive or TOAST-aware applier | Reads `pgoutput` messages from a logical replication slot and applies them in commit order. |
 
-**Correctness measure.** After a final sync, one SQL statement compares target and source at a single snapshot. A source row that is absent from the target, a target row that is absent from the source, and a row whose columns differ each count once. A differing row is *misapplied* if the strategy wrote it after the source row's last change committed, and *missed* otherwise; commit times come from `pg_xact_commit_timestamp`.
+**Correctness measure.** After a final sync, one SQL statement compares target and source at a single snapshot. A source row that is absent from the target, a target row that is absent from the source, and a row whose columns differ each count once. A differing row is *misapplied* if it carries the current source version's `updated_at` and was written after that version committed, and *missed* otherwise; commit times come from `pg_xact_commit_timestamp`.
 
 **Experiments.** `matrix` runs every condition against every strategy. `late_commit` sweeps the timestamp strategy over stamp expression, time spent in the transaction before the write, time the transaction stays open after the write, extraction interval and lookback. `cost` sweeps table size and churn for each strategy and records runtime, rows read and written, buffer traffic, CPU time and WAL volume. Definitions and grids are in `etl/run.py`; each run stores its parameters next to its results.
 
@@ -39,7 +39,7 @@ Timestamp detection not seeing hard deletes is documented in prior work. It is m
 
 ### Internal
 
-- **Missed versus misapplied rests on commit times.** A wrong row written after the source row's last commit is called misapplied. A strategy that rewrites a row for an unrelated reason after that commit, and writes a stale value, would be counted as misapplied rather than missed.
+- **Missed versus misapplied is inferred, not observed.** A wrong row is called misapplied when it carries the current source version's `updated_at` and was written after that version committed. A strategy that writes a wrong `updated_at` along with wrong data would be counted as missed. An earlier rule used commit order alone and counted a stale row as misapplied when a sync read the old version and committed after the change; runs made before that correction are marked as such.
 - **Rows, not events.** A row changed several times and never picked up counts once. Rates divide rows left wrong by changes made, so they understate the share of change events lost when rows are changed repeatedly.
 - **Only the final state is compared.** Rows that were stale for a while and correct after the last sync are not counted. The study says nothing about how long a target is behind.
 - **Timing is not seeded.** The seed fixes the data and the order of changes. In the concurrent experiment, thread scheduling, sleep granularity and commit latency vary between runs and machines, so miss counts vary. Each cell is repeated and the spread is reported.
