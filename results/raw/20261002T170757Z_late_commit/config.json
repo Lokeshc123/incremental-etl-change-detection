@@ -1,0 +1,56 @@
+{
+  "experiment": "late_commit",
+  "quick": false,
+  "seed": 20260101,
+  "params": {
+    "n": 2000,
+    "k": 200,
+    "stamps": [
+      "now()",
+      "clock_timestamp()"
+    ],
+    "thinks": [
+      0.0,
+      0.5
+    ],
+    "holds": [
+      0.05,
+      0.2,
+      1.0
+    ],
+    "intervals": [
+      0.05,
+      0.5
+    ],
+    "lookbacks": [
+      0,
+      0.5,
+      1,
+      2
+    ],
+    "idle": [
+      [
+        5.0,
+        2.0
+      ]
+    ],
+    "reps": 3
+  },
+  "postgres": "PostgreSQL 17.11 (Debian 17.11-1.pgdg12+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+  "settings": {
+    "autovacuum": "on",
+    "default_toast_compression": "pglz",
+    "fsync": "on",
+    "max_parallel_workers_per_gather": "0",
+    "max_wal_size": "1024",
+    "shared_buffers": "16384",
+    "synchronous_commit": "on",
+    "track_commit_timestamp": "on",
+    "wal_level": "logical",
+    "work_mem": "4096"
+  },
+  "python": "3.11.9",
+  "psycopg": "3.3.6",
+  "libpq": 180006,
+  "platform": "Linux-6.17.0-1022-azure-x86_64-with-glibc2.36"
+}
