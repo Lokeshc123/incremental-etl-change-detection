@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 420" width="720" height="420" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12">
+<rect width="720" height="420" fill="#fcfcfb"/>
+<line x1="72" x2="696" y1="356.0" y2="356.0" stroke="#e1e0d9"/>
+<text x="64" y="360.0" text-anchor="end" fill="#898781">0.1 s</text>
+<line x1="72" x2="696" y1="281.0" y2="281.0" stroke="#e1e0d9"/>
+<text x="64" y="285.0" text-anchor="end" fill="#898781">1 s</text>
+<line x1="72" x2="696" y1="206.0" y2="206.0" stroke="#e1e0d9"/>
+<text x="64" y="210.0" text-anchor="end" fill="#898781">10 s</text>
+<line x1="72" x2="696" y1="131.0" y2="131.0" stroke="#e1e0d9"/>
+<text x="64" y="135.0" text-anchor="end" fill="#898781">100 s</text>
+<line x1="72" x2="696" y1="56.0" y2="56.0" stroke="#e1e0d9"/>
+<text x="64" y="60.0" text-anchor="end" fill="#898781">1000 s</text>
+<line x1="72" x2="696" y1="356" y2="356" stroke="#c3c2b7"/>
+<text x="72.0" y="374" text-anchor="middle" fill="#898781">0.1%</text>
+<text x="280.0" y="374" text-anchor="middle" fill="#898781">1%</text>
+<text x="488.0" y="374" text-anchor="middle" fill="#898781">10%</text>
+<text x="587.2" y="374" text-anchor="middle" fill="#898781">30%</text>
+<text x="649.9" y="374" text-anchor="middle" fill="#898781">60%</text>
+<text x="696.0" y="374" text-anchor="middle" fill="#898781">100%</text>
+<text x="384.0" y="404" text-anchor="middle" fill="#52514e">Share of rows changed since the last sync (log scale)</text>
+<text transform="translate(16 206.0) rotate(-90)" text-anchor="middle" fill="#52514e">Median seconds per sync, 1,000,000 rows (log scale)</text>
+<line x1="72" x2="90" y1="22" y2="22" stroke="#2a78d6" stroke-width="2"/><circle cx="81" cy="22" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="96" y="26" fill="#0b0b0b">Full reload</text>
+<path d="M72.0,140.7 L280.0,143.9 L488.0,142.0 L587.2,140.8 L649.9,140.2 L696.0,140.0" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="72.0" cy="140.7" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="143.9" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="488.0" cy="142.0" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="587.2" cy="140.8" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="649.9" cy="140.2" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="696.0" cy="140.0" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<line x1="193" x2="211" y1="22" y2="22" stroke="#eb6834" stroke-width="2"/><circle cx="202" cy="22" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="217" y="26" fill="#0b0b0b">Hash, injective</text>
+<path d="M72.0,179.2 L280.0,174.9 L488.0,144.4 L587.2,124.4 L649.9,99.3 L696.0,82.3" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="72.0" cy="179.2" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="174.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="488.0" cy="144.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="587.2" cy="124.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="649.9" cy="99.3" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="696.0" cy="82.3" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<line x1="342" x2="360" y1="22" y2="22" stroke="#1baf7a" stroke-width="2"/><circle cx="351" cy="22" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<text x="366" y="26" fill="#0b0b0b">Timestamp</text>
+<path d="M72.0,353.5 L280.0,280.2 L488.0,175.9 L587.2,139.9 L649.9,108.8 L696.0,83.4" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="72.0" cy="353.5" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="280.2" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="488.0" cy="175.9" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="587.2" cy="139.9" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="649.9" cy="108.8" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="696.0" cy="83.4" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<line x1="449" x2="467" y1="22" y2="22" stroke="#eda100" stroke-width="2"/><circle cx="458" cy="22" r="4" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<text x="473" y="26" fill="#0b0b0b">CDC, default</text>
+<path d="M72.0,346.5 L280.0,310.1 L488.0,238.2 L587.2,204.3 L649.9,180.1 L696.0,163.7" fill="none" stroke="#eda100" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="72.0" cy="346.5" r="4" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="310.1" r="4" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="488.0" cy="238.2" r="4" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="587.2" cy="204.3" r="4" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="649.9" cy="180.1" r="4" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="696.0" cy="163.7" r="4" fill="#eda100" stroke="#fcfcfb" stroke-width="2"/>
+<line x1="577" x2="595" y1="22" y2="22" stroke="#e87ba4" stroke-width="2"/><circle cx="586" cy="22" r="4" fill="#e87ba4" stroke="#fcfcfb" stroke-width="2"/>
+<text x="601" y="26" fill="#0b0b0b">CDC, full</text>
+<path d="M72.0,325.0 L280.0,261.7 L488.0,169.4 L587.2,116.0 L649.9,89.2 L696.0,71.0" fill="none" stroke="#e87ba4" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="72.0" cy="325.0" r="4" fill="#e87ba4" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="261.7" r="4" fill="#e87ba4" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="488.0" cy="169.4" r="4" fill="#e87ba4" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="587.2" cy="116.0" r="4" fill="#e87ba4" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="649.9" cy="89.2" r="4" fill="#e87ba4" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="696.0" cy="71.0" r="4" fill="#e87ba4" stroke="#fcfcfb" stroke-width="2"/>
+</svg>

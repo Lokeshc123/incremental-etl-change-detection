@@ -13,14 +13,14 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 - [x] 5. Timestamp detection (stamping and lookback variants). The stretch snapshot-xmin watermark is not built.
 - [x] 6. Log-based CDC
 - [x] 7. Experiment runner, then the adversarial conditions
-- [ ] Run the full grids under Docker Compose
-- [ ] Write-up, including threats to validity (mandatory). Draft: `REPORT.md`
+- [x] Run the full grids under Docker Compose (Azure `Standard_D4s_v5`, P30 disk; see `REPORT.md` §2)
+- [ ] Write-up, including threats to validity (mandatory). `REPORT.md` has method, results, hypothesis summary and threats; related work is still a stub.
 
 Open items:
 
 - H4 was reworded after measurement. With `pgoutput`, the new-row image marks an untouched TOASTed column as unchanged under `REPLICA IDENTITY FULL` as well as `DEFAULT`; under `FULL` the value is in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL`. An applier that reads only the new-row image is not one of the tested variants.
-- Under Docker Compose the test suite passes and a `--quick` cost run records server CPU time. The full grids are being run on an Azure `Standard_D4s_v5` VM (4 vCPU, 16 GB, Ubuntu 24.04, Docker 29.1.3 from the Ubuntu archive). `results/raw/20261002T145852Z_matrix` is an earlier laptop run under Docker Desktop; the write-up should use the VM runs.
-- The default `cost` grid goes up to 1,000,000 rows (about 3.3 GB each for source and target). Shrink `sizes` in `etl/run.py` if the machine cannot hold that.
+- The report uses `results/raw/20261002T170614Z_matrix`, `20261002T195551Z_late_commit` and `20261002T203510Z_cost`. The other folders are earlier runs: a laptop `matrix` under Docker Desktop, and a `late_commit` made before the classification fix (see its `NOTE.md`). `python -m etl.report` regenerates the report's tables and the SVGs in `figures/`.
+- The default `cost` grid goes up to 1,000,000 rows (about 3.3 GB each for source and target) and needs a disk that sustains well over 50 MB/s of writes; see the threats to validity on disk throttling.
 - Raw results under `results/raw/` are committed, except `--quick` smoke runs. Runs made on the Windows dev instance are kept in `results/dev/`, which is not committed and not for the write-up.
 
 ## Run
