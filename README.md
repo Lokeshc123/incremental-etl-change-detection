@@ -13,8 +13,8 @@ Build order (see `CLAUDE.md`). Tick a step when its tests pass.
 - [x] 5. Timestamp detection (stamping and lookback variants). The stretch snapshot-xmin watermark is not built.
 - [x] 6. Log-based CDC
 - [x] 7. Experiment runner, then the adversarial conditions
-- [x] Run the full grids under Docker Compose (Azure `Standard_D4s_v5`, P30 disk; see `REPORT.md` §2)
-- [ ] Write-up, including threats to validity (mandatory). `REPORT.md` has method, results, hypothesis summary and threats; related work is still a stub.
+- [x] Run the full grids under Docker Compose (Azure `Standard_D4s_v5`, P30 disk; see `REPORT.md` §3.5)
+- [x] Write-up, including threats to validity (mandatory): `REPORT.md`
 
 Open items:
 
