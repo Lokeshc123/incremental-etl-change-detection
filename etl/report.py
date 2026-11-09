@@ -93,13 +93,20 @@ SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]
 MARKERS = ["o", "s", "^", "D", "v"]
 
 
-def figure(path, series, xlabel, ylabel, xticks, log=False):
-    """series: {label: (xs, centres, lows, highs)}. Whiskers show the interval; the legend sits above the plot."""
+def figure(path, series, xlabel, ylabel, xticks, log=False, note=None):
+    """series: {label: (xs, centres, lows, highs)}. Thin faint whiskers show the range, so they don't read as lines.
+
+    note: optional (x, y, text) pointing at one value. The legend sits above the plot.
+    """
     plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.right": False})
     fig, ax = plt.subplots(figsize=(8, 4.8), dpi=150)
     for (label, (xs, ys, lo, hi)), color, marker in zip(series.items(), SERIES, MARKERS):
-        ax.errorbar(xs, ys, yerr=[[y - v for y, v in zip(ys, lo)], [v - y for y, v in zip(ys, hi)]], color=color,
-                    marker=marker, markersize=6, linewidth=2, capsize=3, label=label)
+        ax.errorbar(xs, ys, yerr=[[y - v for y, v in zip(ys, lo)], [v - y for y, v in zip(ys, hi)]], fmt="none",
+                    ecolor=color, elinewidth=1, capsize=2, alpha=0.45)
+        ax.plot(xs, ys, color=color, marker=marker, markersize=6, linewidth=2, label=label)
+    if note:
+        x, y, text = note
+        ax.annotate(text, (x, y), xytext=(10, -4), textcoords="offset points", fontsize=9, color="#52514e")
     if log:
         ax.set_xscale("log")
         ax.set_yscale("log")
@@ -313,8 +320,10 @@ def cost():
     for s in ("full_reload", "hash_injective", "ts_clock", "cdc_default_aware", "cdc_full_aware"):
         series[NAMES[s]] = (CHURNS, [med[1_000_000, s, c] for c in CHURNS],
                             [min(runs(1_000_000, s, c)) for c in CHURNS], [max(runs(1_000_000, s, c)) for c in CHURNS])
+    slow = max(runs(1_000_000, "cdc_full_aware", CHURNS[0]))
     figure("figures/cost_1m.png", series, "Share of rows changed since the last sync (log scale)",
-           "Median seconds per sync, 1,000,000 rows\n(log scale; whiskers: range of 3 runs, min to max)", [(c, churn(c)) for c in CHURNS], log=True)
+           "Median seconds per sync, 1,000,000 rows\n(log scale; whiskers: range of 3 runs, min to max)",
+           [(c, churn(c)) for c in CHURNS], log=True, note=(CHURNS[0], slow, "first CDC sync after setup"))
     return blocks
 
 
