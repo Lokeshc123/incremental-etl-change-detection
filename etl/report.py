@@ -1,20 +1,99 @@
 """Tables and figures for REPORT.md, from the raw results.  python -m etl.report
 
-Prints the report's Markdown tables and writes its SVG figures to figures/.
+Rewrites the generated blocks of REPORT.md (between <!-- generated:NAME --> and <!-- /generated -->) and the
+PNG figures in figures/. Prose outside those blocks is written by hand. Also prints a few values the prose cites.
 """
 import json
 import math
 import os
-from statistics import mean, median
+import random
+import re
+from statistics import NormalDist, mean, median, quantiles
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
 
 RUNS = {  # the runs the report is based on: Azure Standard_D4s_v5, P30 disk, Docker Compose
     "matrix": "results/raw/20261002T170614Z_matrix",
     "late_commit": "results/raw/20261002T195551Z_late_commit",
     "cost": "results/raw/20261002T203510Z_cost",
 }
-METHODS = ["full_reload", "hash_naive", "hash_sentinel", "hash_injective", "ts_clock", "cdc_default_aware",
-           "cdc_full_aware"]
+REPORT = "REPORT.md"
+NAMES = {"full_reload": "Full reload", "hash_naive": "Hash, naive", "hash_sentinel": "Hash, sentinel",
+         "hash_injective": "Hash, injective", "ts_clock": "Timestamp", "cdc_default_aware": "CDC, default",
+         "cdc_full_aware": "CDC, full"}
+METHODS = list(NAMES)
 CHURNS = [0.001, 0.01, 0.1, 0.3, 0.6, 1.0]
+SIZES = (10_000, 100_000, 1_000_000)
+BOOT_RESAMPLES, BOOT_SEED = 10_000, 20260101
+Z95 = NormalDist().inv_cdf(0.975)
+
+
+# --- interval estimates ---
+
+def median_ci(xs, resamples=BOOT_RESAMPLES, seed=BOOT_SEED):
+    """95% percentile-bootstrap interval for the median of xs. None when n < 3: too few values to resample."""
+    if len(xs) < 3:
+        return None
+    rng = random.Random(seed)
+    meds = [median(rng.choices(xs, k=len(xs))) for _ in range(resamples)]
+    q = quantiles(meds, n=40, method="inclusive")  # cut points at 2.5%, 5%, ..., 97.5%
+    return q[0], q[-1]
+
+
+def wilson(k, n, z=Z95):
+    """95% Wilson score interval for the proportion k/n."""
+    if n <= 0 or not 0 <= k <= n:
+        raise ValueError((k, n))
+    p, z2 = k / n, z * z
+    centre = (p + z2 / (2 * n)) / (1 + z2 / n)
+    half = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
+    return (0.0 if k == 0 else centre - half), (1.0 if k == n else centre + half)
+
+
+def rule_of_three(n):
+    """Approximate 95% upper bound on a rate after zero events in n trials."""
+    if n <= 0:
+        raise ValueError(n)
+    return 3 / n
+
+
+# --- formatting ---
+
+def secs(x):
+    return f"{x:.2f}" if x < 10 else f"{x:.0f}"
+
+
+def est(xs, f=secs):
+    """Median, with its bootstrap interval in brackets unless all values round the same."""
+    m, ci = median(xs), median_ci(xs)
+    if ci is None:
+        return f"{f(m)} (n too small)"
+    lo, hi = (f(v) for v in ci)
+    return f(m) if lo == hi else f"{f(m)} [{lo}–{hi}]"
+
+
+def pct(x):
+    return "100%" if x == 1 else f"{100 * x:.1f}%" if x >= 0.01 else f"{100 * x:.2g}%"
+
+
+def rate(k, n):
+    """'k/n = rate [Wilson interval]', or the rule-of-three bound when k is 0."""
+    if k == 0:
+        return f"0 of {n:,}", "0%", f"≤ {pct(rule_of_three(n))}"
+    lo, hi = wilson(k, n)
+    return f"{k:,} of {n:,}", pct(k / n), f"{pct(lo)}–{pct(hi)}"
+
+
+def churn(c):
+    return f"{c:.1%}".replace(".0%", "%")
+
+
+def table(header, rows):
+    out = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
+    return "\n".join(out + ["| " + " | ".join(str(c) for c in row) + " |" for row in rows])
 
 
 def load(name):
@@ -22,180 +101,242 @@ def load(name):
         return [json.loads(line) for line in f]
 
 
-def table(header, rows):
-    out = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
-    out += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows]
-    print("\n".join(out) + "\n")
+# --- figures: PNG on white, colour-blind-safe order (validated), a distinct marker per series as second encoding ---
+
+SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]
+MARKERS = ["o", "s", "^", "D", "v"]
 
 
-def secs(x):
-    return f"{x:.2f}" if x < 10 else f"{x:.0f}"
-
-
-# --- figures: static SVG on a light surface (a printed report), one y-axis, legend on top ---
-
-INK, INK2, MUTED, GRID, AXIS, SURFACE = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7", "#fcfcfb"
-SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]  # validated categorical order, light mode
-
-
-def line_chart(path, series, x_ticks, y_ticks, x_title, y_title, log_x=False, log_y=False):
-    """series: {name: [(x, y), ...]}; ticks: [(value, label), ...]."""
-    w, h, left, right, top, bottom = 720, 420, 72, 24, 56, 64
-    fx = (lambda v: math.log10(v)) if log_x else float
-    fy = (lambda v: math.log10(v)) if log_y else float
-    x0, x1 = fx(x_ticks[0][0]), fx(x_ticks[-1][0])
-    y0, y1 = fy(y_ticks[0][0]), fy(y_ticks[-1][0])
-    px = lambda v: left + (fx(v) - x0) / (x1 - x0) * (w - left - right)
-    py = lambda v: h - bottom - (fy(v) - y0) / (y1 - y0) * (h - top - bottom)
-    s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}"'
-         f' font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12">',
-         f'<rect width="{w}" height="{h}" fill="{SURFACE}"/>']
-    for v, label in y_ticks:
-        s.append(f'<line x1="{left}" x2="{w - right}" y1="{py(v):.1f}" y2="{py(v):.1f}" stroke="{GRID}"/>')
-        s.append(f'<text x="{left - 8}" y="{py(v) + 4:.1f}" text-anchor="end" fill="{MUTED}">{label}</text>')
-    s.append(f'<line x1="{left}" x2="{w - right}" y1="{h - bottom}" y2="{h - bottom}" stroke="{AXIS}"/>')
-    for v, label in x_ticks:
-        s.append(f'<text x="{px(v):.1f}" y="{h - bottom + 18}" text-anchor="middle" fill="{MUTED}">{label}</text>')
-    s.append(f'<text x="{(left + w - right) / 2}" y="{h - 16}" text-anchor="middle" fill="{INK2}">{x_title}</text>')
-    s.append(f'<text transform="translate(16 {(top + h - bottom) / 2}) rotate(-90)" text-anchor="middle"'
-             f' fill="{INK2}">{y_title}</text>')
-    lx = left
-    for (name, points), color in zip(series.items(), SERIES):
-        s.append(f'<line x1="{lx}" x2="{lx + 18}" y1="22" y2="22" stroke="{color}" stroke-width="2"/>'
-                 f'<circle cx="{lx + 9}" cy="22" r="4" fill="{color}" stroke="{SURFACE}" stroke-width="2"/>')
-        s.append(f'<text x="{lx + 24}" y="26" fill="{INK}">{name}</text>')
-        lx += 24 + 7 * len(name) + 20
-        d = " ".join(f"{'M' if i == 0 else 'L'}{px(x):.1f},{py(y):.1f}" for i, (x, y) in enumerate(points))
-        s.append(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round"/>')
-        s += [f'<circle cx="{px(x):.1f}" cy="{py(y):.1f}" r="4" fill="{color}" stroke="{SURFACE}" stroke-width="2"/>'
-              for x, y in points]
-    s.append("</svg>")
+def figure(path, series, xlabel, ylabel, xticks, log=False):
+    """series: {label: (xs, centres, lows, highs)}. Whiskers show the interval; the legend sits above the plot."""
+    plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.right": False})
+    fig, ax = plt.subplots(figsize=(8, 4.8), dpi=150)
+    for (label, (xs, ys, lo, hi)), color, marker in zip(series.items(), SERIES, MARKERS):
+        ax.errorbar(xs, ys, yerr=[[y - v for y, v in zip(ys, lo)], [v - y for y, v in zip(ys, hi)]], color=color,
+                    marker=marker, markersize=6, linewidth=2, capsize=3, label=label)
+    if log:
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+    ax.set_xticks([v for v, _ in xticks], [t for _, t in xticks])
+    ax.minorticks_off() if log else None
+    ax.grid(axis="y", color="#e1e0d9")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.01), ncol=len(series), fontsize=10,
+              handletextpad=0.4, columnspacing=1.2)
+    fig.tight_layout()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(s) + "\n")
+    fig.savefig(path, metadata={"Software": None})
+    plt.close(fig)
 
 
-# --- sections ---
+# --- sections: each returns {block name: Markdown} ---
+
+MATRIX_COLUMNS = {"Full reload": ["full_reload"], "Hash, naive": ["hash_naive"], "Hash, sentinel": ["hash_sentinel"],
+                  "Hash, injective": ["hash_injective"], "Timestamp, `now()`": ["ts_now"],
+                  "Timestamp, `clock_timestamp()`": ["ts_clock"], "Timestamp, 10 s lookback": ["ts_clock_lookback10s"],
+                  "CDC, default + naive": ["cdc_default_naive"],
+                  "CDC, other three": ["cdc_default_aware", "cdc_full_naive", "cdc_full_aware"]}
+
 
 def matrix():
     rows = load("matrix")
-    columns = {"Full reload": ["full_reload"], "Hash, naive": ["hash_naive"], "Hash, sentinel": ["hash_sentinel"],
-               "Hash, injective": ["hash_injective"], "Timestamp, now()": ["ts_now"],
-               "Timestamp, clock_timestamp()": ["ts_clock"], "Timestamp, 10 s lookback": ["ts_clock_lookback10s"],
-               "CDC, default + naive": ["cdc_default_naive"],
-               "CDC, other three": ["cdc_default_aware", "cdc_full_naive", "cdc_full_aware"]}
-    out = []
-    for condition in dict.fromkeys(r["condition"] for r in rows):
-        cells = [f"`{condition}`", next(r["changes"] for r in rows if r["condition"] == condition)]
-        for strategies in columns.values():
-            rs = [r for r in rows if r["condition"] == condition and r["strategy"] in strategies]
-            missed = max(r["missed_insert"] + r["missed_update"] + r["missed_delete"] for r in rs)
-            wrong = max(r["misapplied"] for r in rs)
-            cells.append("ok" if not missed + wrong else f"{missed} missed" if missed else f"{wrong} misapplied")
+    conditions = list(dict.fromkeys(r["condition"] for r in rows))
+    strategies = list(dict.fromkeys(r["strategy"] for r in rows))
+    n = {c: next(r["changes"] for r in rows if r["condition"] == c) for c in conditions}
+    missed = {(r["condition"], r["strategy"]): r["missed_insert"] + r["missed_update"] + r["missed_delete"]
+              for r in rows}
+    wrong = {(r["condition"], r["strategy"]): missed[r["condition"], r["strategy"]] + r["misapplied"] for r in rows}
+    blocks = {}
+
+    out, failing = [], []
+    for c in conditions:
+        cells = [f"`{c}`", n[c]]
+        for column, ss in MATRIX_COLUMNS.items():
+            rs = [r for r in rows if r["condition"] == c and r["strategy"] in ss]
+            m = max(missed[c, r["strategy"]] for r in rs)
+            w = max(r["misapplied"] for r in rs)
+            cells.append("ok" if not m + w else f"{m} missed" if m else f"{w} misapplied")
+            if m + w:
+                failing.append((c, column, m or w, "missed" if m else "misapplied"))
         out.append(cells)
-    print("### Matrix: rows left wrong after the final sync\n")
-    table(["Condition", "Changes", *columns], out)
+    bounds = ", ".join(f"{pct(rule_of_three(k))} for n = {k}" for k in sorted(set(n.values())))
+    blocks["matrix"] = table(["Condition", "Changes (n)", *MATRIX_COLUMNS], out) + (
+        f"\n\nOne run per cell. An \"ok\" cell with n changes has a 95% upper bound of 3/n on the per-change failure"
+        f" rate: {bounds}.")
+
+    out = []
+    for c, column, k, kind in failing:
+        if k > n[c]:
+            out.append([f"`{c}`", column, kind, f"{k} rows; n = {n[c]}", "", "no interval: the count includes the"
+                        " row the background session updates"])
+        else:
+            out.append([f"`{c}`", column, kind, *rate(k, n[c])])
+    blocks["matrix_rates"] = table(["Condition", "Strategy", "Kind", "Wrong rows of n changes", "Rate",
+                                    "95% Wilson interval"], out)
+
+    out = []
+    for s in strategies:
+        clean_m = [c for c in conditions if not missed[c, s]]
+        clean_w = [c for c in conditions if not wrong[c, s]]
+        nm, nw = sum(n[c] for c in clean_m), sum(n[c] for c in clean_w)
+        out.append([f"`{s}`", len(clean_m), f"{nm:,}", pct(rule_of_three(nm)) if nm else "",
+                    len(clean_w), f"{nw:,}", pct(rule_of_three(nw)) if nw else ""])
+    blocks["matrix_zero"] = table(["Strategy", "Conditions with 0 missed", "n", "95% bound on miss rate",
+                                   "Conditions with 0 wrong", "n", "95% bound on miss + misapply rate"], out)
+    return blocks
 
 
 def late_commit():
     rows = load("late_commit")
+    k = rows[0]["changes"]
+    lost = lambda r: r["missed_update"] + r["misapplied"]  # noqa: E731
+    gap = lambda stamp, think, hold: hold + (think if stamp == "now()" else 0)  # noqa: E731
 
     def cell(stamp, think, hold, interval, mult):
         rs = [r for r in rows if r["stamp"] == stamp and r["think"] == think and r["hold"] == hold
               and r["interval"] == interval and r["hold"] < 5
-              and math.isclose(r["lookback"], mult * (hold + (think if stamp == "now()" else 0)), abs_tol=1e-9)]
+              and math.isclose(r["lookback"], mult * gap(stamp, think, hold), abs_tol=1e-9)]
         assert len(rs) == 3, (stamp, think, hold, interval, mult, len(rs))
         return rs
 
     def rng(rs):
-        m = [r["missed_update"] + r["misapplied"] for r in rs]
+        m = [lost(r) for r in rs]
         return f"{min(m)}" if min(m) == max(m) else f"{min(m)}–{max(m)}"
 
-    print("### Late commit: rows missed out of 200, by lookback (min–max over 3 repeats)\n")
-    out = []
-    for stamp in ("clock_timestamp()", "now()"):
-        for think in (0.0, 0.5):
-            for hold in (0.05, 0.2, 1.0):
-                for interval in (0.05, 0.5):
-                    gap = hold + (think if stamp == "now()" else 0)
-                    out.append([f"`{stamp}`", think, hold, interval, f"{gap:g}",
-                                *(rng(cell(stamp, think, hold, interval, m)) for m in (0, 0.5, 1, 2))])
-    table(["Stamp", "Think (s)", "Hold (s)", "Interval (s)", "Nominal gap (s)", "No lookback", "0.5 × gap",
-           "1 × gap", "2 × gap"], out)
-    idle = [r["missed_update"] + r["misapplied"] for r in rows if r["hold"] >= 5]
-    print(f"Idle in transaction (hold 5 s, lookback 2 s): {idle}\n")
-    print("Largest observed commit minus stamp (s), per nominal gap:",
-          sorted({(round(r["hold"] + (r["think"] if r["stamp"] == "now()" else 0), 2),
-                   round(r["max_commit_minus_stamp"], 2)) for r in rows}), "\n")
+    def per_run(rs):
+        hits, n, _ = rate(sum(lost(r) > 0 for r in rs), len(rs))
+        return f"{hits} [{_}]"
 
-    print("### Late commit: rows written to the target per run, by lookback (mean of 3; clock_timestamp(), think 0)\n")
+    settings = [(s, t, h, i) for s in ("clock_timestamp()", "now()") for t in (0.0, 0.5) for h in (0.05, 0.2, 1.0)
+                for i in (0.05, 0.5)]
+    mults = (0, 0.5, 1, 2)
+    blocks = {"late_commit": table(
+        ["Stamp", "Before write (s)", "Hold (s)", "Sync interval (s)", "Nominal gap (s)", "No lookback", "0.5 × gap",
+         "1 × gap", "2 × gap"],
+        [[f"`{s}`", f"{t:g}", f"{h:g}", f"{i:g}", f"{gap(s, t, h):g}", *(rng(cell(s, t, h, i, m)) for m in mults)]
+         for s, t, h, i in settings])}
+
     out = []
+    for m, label in zip(mults, ("No lookback", "0.5 × gap", "1 × gap", "2 × gap")):
+        rs = [r for st in settings for r in cell(*st, m)]
+        out.append([label, *rate(sum(map(lost, rs)), k * len(rs)), per_run(rs)])
+    idle = [r for r in rows if r["hold"] >= 5]
+    out.append([f"Held {idle[0]['hold']:g} s, lookback {idle[0]['lookback']:g} s",
+                *rate(sum(map(lost, idle)), k * len(idle)), per_run(idle)])
+    blocks["late_commit_rates"] = table(["Lookback", "Changes missed of n", "Rate", "95% interval",
+                                         "Runs with any miss [95% interval]"], out)
+
+    blocks["late_commit_rows"] = table(
+        ["Hold (s)", "Sync interval (s)", "No lookback", "1 × gap", "2 × gap"],
+        [[f"{h:g}", f"{i:g}", *(f"{round(mean(r['tgt_rows_written'] for r in cell('clock_timestamp()', 0.0, h, i, m))):,}"
+                                for m in (0, 1, 2))]
+         for h in (0.05, 0.2, 1.0) for i in (0.05, 0.5)])
+
+    series = {}
     for hold in (0.05, 0.2, 1.0):
-        for interval in (0.05, 0.5):
-            out.append([hold, interval, *(round(mean(r["tgt_rows_written"] for r in cell("clock_timestamp()", 0.0, hold,
-                                                                                         interval, m)))
-                                          for m in (0, 1, 2))])
-    table(["Hold (s)", "Interval (s)", "No lookback", "1 × gap", "2 × gap"], out)
+        runs = [[lost(r) for r in cell("clock_timestamp()", 0.0, hold, 0.05, m)] for m in mults]
+        series[f"Hold {hold:g} s"] = (mults, [mean(v) for v in runs], [min(v) for v in runs], [max(v) for v in runs])
+    figure("figures/late_commit_lookback.png", series,
+           "Lookback window, as a multiple of the gap between stamp and commit",
+           f"Rows missed of {k} (mean; whiskers: range of 3 runs)",
+           [(0, "none"), (0.5, "0.5 × gap"), (1, "1 × gap"), (2, "2 × gap")])
 
-    series = {f"Hold {hold:g} s": [(m, mean(r["missed_update"] + r["misapplied"]
-                                         for r in cell("clock_timestamp()", 0.0, hold, 0.05, m)))
-                                    for m in (0, 0.5, 1, 2)] for hold in (0.05, 0.2, 1.0)}
-    line_chart("figures/late_commit_lookback.svg", series,
-               [(0, "none"), (0.5, "0.5 × gap"), (1, "1 × gap"), (2, "2 × gap")],
-               [(v, str(v)) for v in (0, 50, 100, 150, 200)],
-               "Lookback window, as a multiple of the gap between stamp and commit",
-               "Rows missed of 200 (mean of 3 repeats)")
+    print("Largest observed commit minus stamp (s), per nominal gap:",
+          sorted({(round(gap(r["stamp"], r["think"], r["hold"]), 2), round(r["max_commit_minus_stamp"], 2))
+                  for r in rows}))
+    return blocks
 
 
 def cost():
     rows = load("cost")
     m = [r for r in rows if "sync" in r]
-    med = {(n, s, c): median(r["sync"]["seconds"] for r in m if r["rows"] == n and r["strategy"] == s
-                             and r["churn"] == c)
-           for n in (10_000, 100_000, 1_000_000) for s in METHODS for c in CHURNS}
-    checks = [r for r in rows if "check" in r]
-    print(f"Correctness checks clean: {sum(not any(r['check'].values()) for r in checks)} of {len(checks)}\n")
-    for n in (10_000, 100_000, 1_000_000):
-        print(f"### Cost: median seconds per sync, {n:,} rows\n")
-        table(["Churn", *METHODS], [[f"{c:.1%}".replace(".0%", "%"), *(secs(med[n, s, c]) for s in METHODS)]
-                                    for c in CHURNS])
 
-    print("### Cost: churn at which each method first takes at least as long as a full reload\n")
+    def runs(n, s, c, key="seconds", part="sync"):
+        return [r[part][key] for r in m if r["rows"] == n and r["strategy"] == s and r["churn"] == c]
+
+    med = {(n, s, c): median(runs(n, s, c)) for n in SIZES for s in METHODS for c in CHURNS}
+    checks = [r for r in rows if "check" in r]
+    print(f"Correctness checks clean: {sum(not any(r['check'].values()) for r in checks)} of {len(checks)}")
+    reps = {len(runs(n, s, c)) for n in SIZES for s in METHODS for c in CHURNS}
+    print(f"Repeats per cost configuration: {sorted(reps)}")
+    blocks = {f"cost_{n}": table(["Churn", *NAMES.values()], [[churn(c), *(est(runs(n, s, c)) for s in METHODS)]
+                                                              for c in CHURNS])
+              for n in SIZES}
+
     out = []
-    for n in (10_000, 100_000, 1_000_000):
+    for n in SIZES:
         row = [f"{n:,}"]
         for s in METHODS[1:]:
             first = next((c for c in CHURNS if med[n, s, c] >= med[n, "full_reload", c]), None)
-            before = CHURNS[CHURNS.index(first) - 1] if first and first != CHURNS[0] else None
-            row.append("never" if first is None else f"{before:.1%}–{first:.0%}".replace(".0%", "%")
-                       if before else f"≤ {first:.1%}")
+            if first is None:
+                row.append("never")
+                continue
+            i = CHURNS.index(first)
+            cell = f"{churn(CHURNS[i - 1])}–{churn(first)}" if i else f"≤ {churn(first)}"
+            mine, reload = median_ci(runs(n, s, first)), median_ci(runs(n, "full_reload", first))
+            row.append(cell + (" (tied)" if mine[0] <= reload[1] and reload[0] <= mine[1] else ""))
         out.append(row)
-    table(["Rows", *METHODS[1:]], out)
+    blocks["crossover"] = table(["Rows", *list(NAMES.values())[1:]], out)
 
-    print("### Cost: WAL written by the source workload per updated row (median, churn ≥ 10%)\n")
-    table(["Method running", "Replica identity", "WAL bytes per update"],
-          [[s, "FULL" if s == "cdc_full_aware" else "DEFAULT",
-            round(median(r["workload"]["wal_bytes"] / r["changes"] for r in m if r["strategy"] == s and r["churn"] >= 0.1))]
-           for s in METHODS])
+    blocks["hash_cpu"] = table(["Rows", *list(NAMES.values())[1:4]],
+                               [[f"{n:,}", *(est(runs(n, s, 0.001, "server_cpu_seconds"), lambda v: f"{v:.2f}") for s in METHODS[1:4])]
+                                for n in SIZES])
 
-    print("### Cost: server CPU seconds per sync at 0.1% churn (the cost of hashing the table)\n")
-    table(["Rows", *METHODS[1:4]], [[f"{n:,}", *(f"{median(r['sync']['server_cpu_seconds'] for r in m if r['rows'] == n and r['strategy'] == s and r['churn'] == 0.001):.2f}" for s in METHODS[1:4])]
-                                    for n in (10_000, 100_000, 1_000_000)])
+    out = []
+    for s in METHODS:
+        xs = [r["workload"]["wal_bytes"] / r["changes"] for r in m if r["strategy"] == s and r["churn"] >= 0.1]
+        out.append([NAMES[s], "`FULL`" if s == "cdc_full_aware" else "`DEFAULT`", len(xs),
+                    est(xs, lambda v: f"{v:,.0f}")])
+    blocks["wal"] = table(["Strategy running", "Replica identity", "n", "WAL bytes per update"], out)
+
+    mb = lambda v: f"{v / 1e6:,.0f}"  # noqa: E731
+    out = []
+    for s in ("cdc_default_aware", "cdc_full_aware"):
+        for c in CHURNS:
+            out.append([NAMES[s], churn(c), f"{median(runs(1_000_000, s, c, 'tgt_rows_written')):,.0f}",
+                        est(runs(1_000_000, s, c, "wal_bytes", "workload"), mb),
+                        est(runs(1_000_000, s, c, "wal_bytes"), mb),
+                        est(runs(1_000_000, s, c, "server_cpu_seconds")),
+                        est(runs(1_000_000, s, c, "client_cpu_seconds")), est(runs(1_000_000, s, c))])
+    blocks["cdc_cost"] = table(["Variant", "Churn", "Rows applied", "WAL from source updates (MB)",
+                                "WAL written by the sync (MB)", "Server CPU (s)", "Client CPU (s)",
+                                "Wall time (s), implementation-dependent"], out)
 
     first = [r["sync"]["seconds"] for r in m if r["strategy"].startswith("cdc") and r["churn"] == 0.001 and r["rep"] == 0]
-    print(f"First CDC sync after setup, seconds per size and identity: {[round(x, 1) for x in first]}\n")
+    print(f"First CDC sync after setup, seconds per size and identity: {[round(x, 1) for x in first]}")
 
-    names = {"full_reload": "Full reload", "hash_injective": "Hash, injective", "ts_clock": "Timestamp",
-             "cdc_default_aware": "CDC, default", "cdc_full_aware": "CDC, full"}
-    line_chart("figures/cost_1m.svg", {label: [(c, max(med[1_000_000, s, c], 0.05)) for c in CHURNS]
-                                       for s, label in names.items()},
-               [(c, f"{c:.1%}".replace(".0%", "%")) for c in CHURNS],
-               [(v, f"{v:g} s") for v in (0.1, 1, 10, 100, 1000)],
-               "Share of rows changed since the last sync (log scale)",
-               "Median seconds per sync, 1,000,000 rows (log scale)", log_x=True, log_y=True)
+    series = {}
+    for s in ("full_reload", "hash_injective", "ts_clock", "cdc_default_aware", "cdc_full_aware"):
+        cis = [median_ci(runs(1_000_000, s, c)) for c in CHURNS]
+        series[NAMES[s]] = (CHURNS, [med[1_000_000, s, c] for c in CHURNS], [lo for lo, _ in cis],
+                            [hi for _, hi in cis])
+    figure("figures/cost_1m.png", series, "Share of rows changed since the last sync (log scale)",
+           "Median seconds per sync, 1,000,000 rows (log scale)", [(c, churn(c)) for c in CHURNS], log=True)
+    return blocks
+
+
+BLOCK = re.compile(r"(<!-- generated:(\w+) -->\n).*?(\n<!-- /generated -->)", re.S)
+
+
+def fill(text, blocks):
+    """Replace every generated block in text. Every block must be used exactly once."""
+    used = []
+
+    def sub(match):
+        used.append(match[2])
+        return match[1] + blocks[match[2]] + match[3]
+
+    text = BLOCK.sub(sub, text)
+    if sorted(used) != sorted(blocks):
+        raise ValueError(f"blocks in report {sorted(used)} != generated {sorted(blocks)}")
+    return text
 
 
 if __name__ == "__main__":
-    matrix()
-    late_commit()
-    cost()
+    blocks = {**matrix(), **late_commit(), **cost()}
+    with open(REPORT, encoding="utf-8") as f:
+        text = f.read()
+    with open(REPORT, "w", encoding="utf-8", newline="\n") as f:
+        f.write(fill(text, blocks))
+    print(f"Rewrote {len(blocks)} blocks in {REPORT}")

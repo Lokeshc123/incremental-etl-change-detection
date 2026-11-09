@@ -65,6 +65,14 @@ The `matrix` conditions are: a baseline mix of inserts, updates and soft deletes
 
 The reported runs used Docker Compose with pinned images on a single Azure `Standard_D4s_v5` virtual machine (4 vCPUs on an Intel Xeon Platinum 8370C, 16 GB RAM, Ubuntu 24.04, Docker 29.1.3) with a 64 GiB Premium SSD at the P30 performance tier. The client side used Python 3.11.9 and psycopg 3.3.6. The raw results are in `results/raw/20261002T170614Z_matrix`, `results/raw/20261002T195551Z_late_commit` and `results/raw/20261002T203510Z_cost`, and `python -m etl.report` regenerates every table and figure in this report from them.
 
+### 3.6 Repetitions and uncertainty
+
+The `matrix` experiment ran once per cell (121 cells). It is sequential and seeded, so its counts are fixed by the seed rather than sampled; repeating it gives the same numbers. The `late_commit` experiment ran 3 times per setting (97 settings, 291 runs) and the `cost` experiment 3 times per configuration (126 configurations, 378 timed syncs). No timed configuration has fewer than 3 runs.
+
+Each median runtime or cost carries a 95% percentile-bootstrap interval (10,000 resamples, fixed seed). With 3 runs this interval is simply the smallest and largest of the three values, because a resampled median of three values can only be one of them. Such an interval covers the true median only about 75% of the time (the chance that 3 draws do not all fall on one side of it), so it should be read as the observed spread, not as a guarantee. Miss and misapply rates carry 95% Wilson score intervals. When no failure was observed, the 95% upper bound is the rule of three, 3/n.
+
+Here n counts change operations: the changes a condition applied to the source (the `changes` field of each result). The comparison counts rows left wrong at the end, and a row changed twice counts once, so the number of rows that could have been wrong is at most n. Two caveats follow. First, the bounds treat changes as independent trials, which they are not: in `late_commit` changes commit in transactions of 5 and share one watermark, so the per-change intervals are too narrow, and Table 2b also gives the per-run view. Second, in `matrix` the outcome of a cell is decided by its mechanism, so an interval there says how precisely the rate is pinned down by n, not how much it would vary between runs.
+
 ## 4. Results
 
 ### 4.1 Which conditions break which strategy (RQ1, H2, H4)
@@ -73,7 +81,8 @@ Table 1 shows how many rows were left wrong after the final sync for every combi
 
 **Table 1.** Rows left wrong after the final sync.
 
-| Condition | Changes | Full reload | Hash, naive | Hash, sentinel | Hash, injective | Timestamp, `now()` | Timestamp, `clock_timestamp()` | Timestamp, 10 s lookback | CDC, default + naive | CDC, other three |
+<!-- generated:matrix -->
+| Condition | Changes (n) | Full reload | Hash, naive | Hash, sentinel | Hash, injective | Timestamp, `now()` | Timestamp, `clock_timestamp()` | Timestamp, 10 s lookback | CDC, default + naive | CDC, other three |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `baseline` | 600 | ok | ok | ok | ok | ok | ok | ok | 437 misapplied | ok |
 | `hard_delete` | 200 | ok | ok | ok | ok | 200 missed | 200 missed | 200 missed | ok | ok |
@@ -87,22 +96,77 @@ Table 1 shows how many rows were left wrong after the final sync for every combi
 | `delim_shift` | 156 | ok | 80 missed | 76 missed | ok | ok | ok | ok | 156 misapplied | ok |
 | `long_tx` | 200 | ok | ok | ok | ok | 200 missed | 200 missed | ok | 201 misapplied | ok |
 
-"CDC, other three" covers the default replica identity with the TOAST-aware applier and the full replica identity with either applier. In `long_tx` the CDC count includes the row updated by the background session.
+One run per cell. An "ok" cell with n changes has a 95% upper bound of 3/n on the per-change failure rate: 1.9% for n = 156, 1.5% for n = 200, 0.75% for n = 400, 0.5% for n = 600.
+<!-- /generated -->
 
-The hash results line up with H2. The naive `concat_ws` encoding missed all 200 NULL shifts. Because it skips NULLs, `('x', NULL)` and `(NULL, 'x')` produce the same string. It also missed the 80 delimiter shifts whose value contained its own separator `|`. The sentinel encoding handled NULLs fine but missed the 76 delimiter shifts that happened to contain `-`. The split between 80 and 76 is just the generator using both characters about equally often. The injective encoding never got fooled.
+"CDC, other three" covers the default replica identity with the TOAST-aware applier and the full replica identity with either applier. In `long_tx` the CDC count includes the row updated by the background session. Table 1b gives each failing cell as a rate, and Table 1c pools the conditions where a strategy left nothing wrong.
+
+**Table 1b.** Failure rates for the cells of Table 1 that are not "ok", with 95% Wilson score intervals.
+
+<!-- generated:matrix_rates -->
+| Condition | Strategy | Kind | Wrong rows of n changes | Rate | 95% Wilson interval |
+| --- | --- | --- | --- | --- | --- |
+| `baseline` | CDC, default + naive | misapplied | 437 of 600 | 72.8% | 69.1%–76.2% |
+| `hard_delete` | Timestamp, `now()` | missed | 200 of 200 | 100% | 98.1%–100% |
+| `hard_delete` | Timestamp, `clock_timestamp()` | missed | 200 of 200 | 100% | 98.1%–100% |
+| `hard_delete` | Timestamp, 10 s lookback | missed | 200 of 200 | 100% | 98.1%–100% |
+| `soft_delete` | CDC, default + naive | misapplied | 200 of 200 | 100% | 98.1%–100% |
+| `unchanged_toast` | CDC, default + naive | misapplied | 193 of 200 | 96.5% | 93.0%–98.3% |
+| `same_timestamp` | Timestamp, `now()` | missed | 200 of 400 | 50.0% | 45.1%–54.9% |
+| `same_timestamp` | Timestamp, `clock_timestamp()` | missed | 200 of 400 | 50.0% | 45.1%–54.9% |
+| `same_timestamp` | CDC, default + naive | misapplied | 378 of 400 | 94.5% | 91.8%–96.3% |
+| `clock_skew_ahead` | Timestamp, `now()` | missed | 200 of 400 | 50.0% | 45.1%–54.9% |
+| `clock_skew_ahead` | Timestamp, `clock_timestamp()` | missed | 200 of 400 | 50.0% | 45.1%–54.9% |
+| `clock_skew_ahead` | CDC, default + naive | misapplied | 378 of 400 | 94.5% | 91.8%–96.3% |
+| `clock_skew_behind` | Timestamp, `now()` | missed | 200 of 400 | 50.0% | 45.1%–54.9% |
+| `clock_skew_behind` | Timestamp, `clock_timestamp()` | missed | 200 of 400 | 50.0% | 45.1%–54.9% |
+| `clock_skew_behind` | CDC, default + naive | misapplied | 378 of 400 | 94.5% | 91.8%–96.3% |
+| `out_of_order` | Timestamp, `now()` | missed | 377 of 600 | 62.8% | 58.9%–66.6% |
+| `out_of_order` | Timestamp, `clock_timestamp()` | missed | 377 of 600 | 62.8% | 58.9%–66.6% |
+| `out_of_order` | CDC, default + naive | misapplied | 540 of 600 | 90.0% | 87.3%–92.2% |
+| `null_shift` | Hash, naive | missed | 200 of 200 | 100% | 98.1%–100% |
+| `null_shift` | CDC, default + naive | misapplied | 200 of 200 | 100% | 98.1%–100% |
+| `delim_shift` | Hash, naive | missed | 80 of 156 | 51.3% | 43.5%–59.0% |
+| `delim_shift` | Hash, sentinel | missed | 76 of 156 | 48.7% | 41.0%–56.5% |
+| `delim_shift` | CDC, default + naive | misapplied | 156 of 156 | 100% | 97.6%–100% |
+| `long_tx` | Timestamp, `now()` | missed | 200 of 200 | 100% | 98.1%–100% |
+| `long_tx` | Timestamp, `clock_timestamp()` | missed | 200 of 200 | 100% | 98.1%–100% |
+| `long_tx` | CDC, default + naive | misapplied | 201 rows; n = 200 |  | no interval: the count includes the row the background session updates |
+<!-- /generated -->
+
+**Table 1c.** Strategies that left no row wrong, pooled over the conditions where that held, with the rule-of-three 95% upper bound (3/n).
+
+<!-- generated:matrix_zero -->
+| Strategy | Conditions with 0 missed | n | 95% bound on miss rate | Conditions with 0 wrong | n | 95% bound on miss + misapply rate |
+| --- | --- | --- | --- | --- | --- | --- |
+| `full_reload` | 11 | 3,556 | 0.084% | 11 | 3,556 | 0.084% |
+| `hash_naive` | 9 | 3,200 | 0.094% | 9 | 3,200 | 0.094% |
+| `hash_sentinel` | 10 | 3,400 | 0.088% | 10 | 3,400 | 0.088% |
+| `hash_injective` | 11 | 3,556 | 0.084% | 11 | 3,556 | 0.084% |
+| `ts_now` | 5 | 1,356 | 0.22% | 5 | 1,356 | 0.22% |
+| `ts_clock` | 5 | 1,356 | 0.22% | 5 | 1,356 | 0.22% |
+| `ts_clock_lookback10s` | 10 | 3,356 | 0.089% | 10 | 3,356 | 0.089% |
+| `cdc_default_naive` | 11 | 3,556 | 0.084% | 1 | 200 | 1.5% |
+| `cdc_default_aware` | 11 | 3,556 | 0.084% | 11 | 3,556 | 0.084% |
+| `cdc_full_naive` | 11 | 3,556 | 0.084% | 11 | 3,556 | 0.084% |
+| `cdc_full_aware` | 11 | 3,556 | 0.084% | 11 | 3,556 | 0.084% |
+<!-- /generated -->
+
+The hash results line up with H2. The naive `concat_ws` encoding missed all 200 NULL shifts. Because it skips NULLs, `('x', NULL)` and `(NULL, 'x')` produce the same string. It also missed the 80 delimiter shifts whose value contained its own separator `|`. The sentinel encoding handled NULLs fine but missed the 76 delimiter shifts that happened to contain `-`. The split between 80 and 76 is just the generator using both characters about equally often. The injective encoding never got fooled: no wrong row in 3,556 changes across all 11 conditions, a 95% upper bound of 0.084% per change (Table 1c).
 
 Timestamp detection without a lookback missed every change whose stamp wasn't later than the watermark by the time the change became visible. In practice: the second of two commits sharing the same stamp (200 of 400 changes), everything from the writer whose clock was behind, everything from the correct writer after one whose clock ran ahead (200 of 400 in both), the later batches of out-of-order stamps (377 rows out of 600 changes; rows hit more than once count once), and every single change in a held-open transaction (200 of 200). Neither stamp expression made a difference here. A 10 s lookback removed all these misses, which you'd expect since no gap in this experiment went past 5 s. Hard deletes were missed with or without the lookback, as prior work leads one to expect.
 
-No CDC variant ever missed a committed insert, update or delete under any condition. Its only failure was the naive applier with `REPLICA IDENTITY DEFAULT`, which wrote NULL into the wide column of every row whose last change was an update or a soft delete. Under `FULL` the same naive applier got things right, but only because our decoder fills an unchanged column from the old-row image. The new-row image still flags it as unchanged. Full reload was correct under every condition, no surprise.
+No CDC variant ever missed a committed insert, update or delete under any condition: 0 missed in 3,556 changes per variant, a 95% upper bound of 0.084% per change. Its only failure was the naive applier with `REPLICA IDENTITY DEFAULT`, which wrote NULL into the wide column of every row whose last change was an update or a soft delete. Under `FULL` the same naive applier got things right, but only because our decoder fills an unchanged column from the old-row image. The new-row image still flags it as unchanged. Full reload was correct under every condition, no surprise.
 
 ### 4.2 Late commits and the size of the lookback window (H1, RQ3)
 
-![Rows missed against lookback, for three hold times](figures/late_commit_lookback.svg)
+![Rows missed against lookback, for three hold times](figures/late_commit_lookback.png)
 
-*Figure 1. Timestamp detection with `clock_timestamp()`, no time spent in the transaction before the write, and a sync every 0.05 s. Each point is the mean of 3 repeats; Table 2 has the full grid.*
+*Figure 1. Timestamp detection with `clock_timestamp()`, no time spent in the transaction before the write, and a sync every 0.05 s. Each point is the mean of 3 runs and the whiskers show their range; Table 2 has the full grid.*
 
-**Table 2.** Rows missed out of 200 (range over 3 repeats). The nominal gap is the time a transaction stays open after writing, plus the time spent before the write when the stamp is `now()`.
+**Table 2.** Rows missed out of 200 (range over 3 runs; n = 3 runs of 200 changes per cell). The nominal gap is the time a transaction stays open after writing, plus the time spent before the write when the stamp is `now()`.
 
+<!-- generated:late_commit -->
 | Stamp | Before write (s) | Hold (s) | Sync interval (s) | Nominal gap (s) | No lookback | 0.5 × gap | 1 × gap | 2 × gap |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `clock_timestamp()` | 0 | 0.05 | 0.05 | 0.05 | 170–188 | 80–111 | 0 | 0 |
@@ -129,15 +193,29 @@ No CDC variant ever missed a committed insert, update or delete under any condit
 | `now()` | 0.5 | 0.2 | 0.5 | 0.7 | 200 | 135–140 | 0 | 0 |
 | `now()` | 0.5 | 1 | 0.05 | 1.5 | 200 | 200 | 0–5 | 0 |
 | `now()` | 0.5 | 1 | 0.5 | 1.5 | 200 | 200 | 0 | 0 |
+<!-- /generated -->
+
+**Table 2b.** Table 2 pooled over its 24 settings, per lookback column.
+
+<!-- generated:late_commit_rates -->
+| Lookback | Changes missed of n | Rate | 95% interval | Runs with any miss [95% interval] |
+| --- | --- | --- | --- | --- |
+| No lookback | 11,375 of 14,400 | 79.0% | 78.3%–79.7% | 72 of 72 [94.9%–100%] |
+| 0.5 × gap | 9,611 of 14,400 | 66.7% | 66.0%–67.5% | 72 of 72 [94.9%–100%] |
+| 1 × gap | 10 of 14,400 | 0.069% | 0.038%–0.13% | 2 of 72 [0.77%–9.6%] |
+| 2 × gap | 0 of 14,400 | 0% | ≤ 0.021% | 0 of 72 [≤ 4.2%] |
+| Held 5 s, lookback 2 s | 600 of 600 | 100% | 99.4%–100% | 3 of 3 [43.9%–100%] |
+<!-- /generated -->
 
 The workload did what it was supposed to: in every setting the largest gap we saw between commit time and stamp was within 0.01 s of what we asked for. With that confirmed, H1's pattern shows up clearly. Without a lookback, losses climb with the gap. Syncing every 0.5 s, `clock_timestamp()` lost 15–20 changes at a 0.05 s gap, 80 at 0.2 s, and all 200 at 1 s. Losses also climb with how often the pipeline runs. At a 0.05 s gap, syncing every 0.05 s lost 170–188 changes instead of 15–20 at the slower sync. The reason is simple: more syncs give the watermark more chances to move past a transaction that hasn't committed yet.
 
 The two stamp expressions start to differ once a transaction does some work before its write. With 0.5 s spent in the transaction first, `now()` lost all 200 changes in every setting without a lookback. Its stamp is the transaction start time, so the whole transaction gets added to the gap. `clock_timestamp()` lost somewhere between 15 and 200 in those same settings. When there's no time before the write, the two behave identically, which makes sense when their gaps are equal.
 
-For RQ3: half the gap wasn't enough: losses ranged from 5 to 200. A window equal to the gap dropped losses to zero in 22 of 24 settings. In the two holdouts, both using `now()` with a 1 s hold and syncing every 0.05 s, up to 5 changes still slipped through in some repeats. Twice the gap lost nothing, in any setting or repeat. The idle-transaction test confirms the last part of H1: with transactions held open for 5 s and a 2 s window, all 200 changes got dropped in every repeat. A window only protects you against transactions shorter than itself.
+For RQ3: half the gap wasn't enough: losses ranged from 5 to 200. A window equal to the gap dropped losses to zero in 22 of 24 settings. In the two holdouts, both using `now()` with a 1 s hold and syncing every 0.05 s, up to 5 changes still slipped through in some runs. Pooled over the grid (Table 2b), a one-gap window missed 10 of 14,400 changes (0.069%, 95% interval 0.038% to 0.13%), in 2 of 72 runs. A nominal gap can be slightly shorter than the real one: the largest observed commit-minus-stamp reached 1.01 s for a nominal 1 s gap. Twice the gap lost nothing in any setting or run: 0 of 14,400 changes, a 95% upper bound of 0.021% per change, or 0 of 72 runs, an upper bound of 4.2% per run. The idle-transaction test confirms the last part of H1: with transactions held open for 5 s and a 2 s window, all 200 changes were missed in each of the 3 runs. A window only protects against transactions shorter than itself.
 
 **Table 3.** Rows written to the target over a whole run, mean of 3 repeats (`clock_timestamp()`, no time before the write). Each run makes 200 changes in held-open transactions, plus the background session's updates to a single row.
 
+<!-- generated:late_commit_rows -->
 | Hold (s) | Sync interval (s) | No lookback | 1 × gap | 2 × gap |
 | --- | --- | --- | --- | --- |
 | 0.05 | 0.05 | 33 | 2,355 | 4,298 |
@@ -146,6 +224,7 @@ For RQ3: half the gap wasn't enough: losses ranged from 5 to 200. A window equal
 | 0.2 | 0.5 | 125 | 4,163 | 4,223 |
 | 1 | 0.05 | 206 | 14,404 | 29,760 |
 | 1 | 0.5 | 22 | 6,214 | 10,231 |
+<!-- /generated -->
 
 The window isn't free. Every sync re-reads and rewrites the rows stamped inside it, so the extra work grows with the window size, the change rate, and how often you sync. At a 1 s gap with syncs every 0.05 s, a one-gap window wrote about 70 times as many rows as no window at all, and a two-gap window about 145 times. (The tiny counts in the "no lookback" column are because most changes never got copied in the first place.)
 
@@ -153,57 +232,91 @@ The window isn't free. Every sync re-reads and rewrites the rows stamped inside 
 
 All 21 correctness checks at the end of the cost runs were clean, so the timings below compare strategies that all produced correct copies.
 
-![Median seconds per sync against churn at one million rows](figures/cost_1m.svg)
+![Median seconds per sync against churn at one million rows](figures/cost_1m.png)
 
-*Figure 2. One million rows, median of 3 repeats, with both axes on a log scale. Hashing is shown with the injective encoding; from 30% churn upwards the other two encodings are within 15% of it (Table 4).*
+*Figure 2. One million rows, median of 3 runs, with both axes on a log scale. Whiskers show the 95% bootstrap interval, which with 3 runs is their range. The long whiskers for CDC at 0.1% churn are the first sync after setup (see the end of this section). Hashing is shown with the injective encoding; from 30% churn upwards the other two encodings are within 15% of it (Table 4).*
 
-**Table 4.** Median seconds per sync at 1,000,000 rows.
+**Table 4.** Median seconds per sync at 1,000,000 rows [95% bootstrap interval], n = 3 per cell. The interval is left out where all three runs round to the same value. Tables A1 and A2 in the appendix give the same for 10,000 and 100,000 rows.
 
+<!-- generated:cost_1000000 -->
 | Churn | Full reload | Hash, naive | Hash, sentinel | Hash, injective | Timestamp | CDC, default | CDC, full |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.1% | 74 | 11 | 22 | 23 | 0.11 | 0.13 | 0.26 |
-| 1% | 67 | 12 | 24 | 26 | 1.03 | 0.41 | 1.81 |
-| 10% | 71 | 32 | 45 | 66 | 25 | 3.72 | 31 |
-| 30% | 74 | 115 | 108 | 122 | 76 | 11 | 158 |
-| 60% | 75 | 247 | 241 | 264 | 198 | 22 | 361 |
-| 100% | 76 | 431 | 435 | 446 | 431 | 37 | 632 |
+| 0.1% | 74 [72–74] | 11 | 22 | 23 [23–25] | 0.11 [0.11–0.12] | 0.13 [0.08–34] | 0.26 [0.23–37] |
+| 1% | 67 [67–70] | 12 [12–15] | 24 [23–24] | 26 [25–26] | 1.03 [0.95–1.42] | 0.41 [0.40–0.50] | 1.81 [1.80–4.40] |
+| 10% | 71 [70–72] | 32 [31–34] | 45 [41–45] | 66 [40–67] | 25 [23–26] | 3.72 [3.43–3.82] | 31 [26–32] |
+| 30% | 74 [74–75] | 115 [97–124] | 108 [99–117] | 122 [112–136] | 76 [75–82] | 11 [10–11] | 158 [146–169] |
+| 60% | 75 [74–75] | 247 [231–255] | 241 [240–266] | 264 [253–279] | 198 [173–199] | 22 | 361 [331–392] |
+| 100% | 76 [75–78] | 431 [377–456] | 435 [403–450] | 446 [420–466] | 431 [395–435] | 37 [36–41] | 632 [576–641] |
+<!-- /generated -->
 
 A full reload costs the same no matter the churn: 67–76 s at a million rows, 4.8–8.0 s at 100,000, and 0.45–0.48 s at 10,000. Hashing has a floor that depends on table size, because every row still has to be read and hashed even when almost nothing's changed. At 0.1% churn, growing from 100,000 to 1,000,000 rows multiplied its CPU time by 10 to 10.5 for each encoding (Table 6). Above that floor, hashing gets slower with churn since each changed row gets rewritten, and at a million rows it overtook the full reload somewhere between 10% and 30% churn (Table 5).
 
 H3 predicted that above the crossover a full reload would be "as cheap or cheaper." The real difference was bigger than that. At 100% churn, hashing took 431–446 s against 76 s for the full reload, 5.7 to 5.9 times as long. Upserting changed rows one at a time is way more expensive per row than bulk-loading into a freshly truncated table.
 
-Timestamp detection and CDC both follow churn, not table size. Timestamp detection went from 0.11 s to 431 s over the churn range and hit the full reload's cost at about 30% churn (76 s vs. 74 s). CDC with the default replica identity stayed cheaper than a full reload at every churn level, taking just 37 s at 100%. Some of that edge comes from how the TOAST-aware applier works: it never rewrites the untouched wide column, while hashing and timestamp detection rewrite whole rows. CDC with `REPLICA IDENTITY FULL` was the slowest strategy at high churn, at 632 s for 100%.
+Timestamp detection and CDC both follow churn, not table size. Timestamp detection went from 0.11 s to 431 s over the churn range. At 30% churn it was level with the full reload: 76 s against 74 s, with overlapping intervals (75–82 s and 74–75 s), so these runs cannot tell the two apart. At 60% it was clearly slower. CDC with the default replica identity stayed cheaper than a full reload at every churn level, taking just 37 s at 100%. Some of that edge comes from how the TOAST-aware applier works: it never rewrites the untouched wide column, while hashing and timestamp detection rewrite whole rows. CDC with `REPLICA IDENTITY FULL` was the slowest strategy at high churn, at 632 s for 100%.
 
-**Table 5.** The churn interval in which each strategy first takes at least as long as a full reload. "Never" means it stayed cheaper up to 100% churn.
+**Table 5.** The churn interval in which each strategy's median first reaches the full reload's median. "Never" means it stayed cheaper up to 100% churn. "(Tied)" means that at the upper churn of the interval the two 95% intervals overlap, so the runs do not show which is faster there.
 
+<!-- generated:crossover -->
 | Rows | Hash, naive | Hash, sentinel | Hash, injective | Timestamp | CDC, default | CDC, full |
 | --- | --- | --- | --- | --- | --- | --- |
 | 10,000 | 30%–60% | 30%–60% | 1%–10% | 60%–100% | never | 30%–60% |
-| 100,000 | 30%–60% | 30%–60% | 30%–60% | 30%–60% | never | 30%–60% |
-| 1,000,000 | 10%–30% | 10%–30% | 10%–30% | 10%–30% | never | 10%–30% |
+| 100,000 | 30%–60% | 30%–60% | 30%–60% | 30%–60% (tied) | never | 30%–60% |
+| 1,000,000 | 10%–30% | 10%–30% | 10%–30% | 10%–30% (tied) | never | 10%–30% |
+<!-- /generated -->
 
 At 10,000 rows every sync finishes in under 1.5 s and the differences are basically run-to-run noise. The 1%–10% entry for the injective hash at that size rests on 0.47 s vs. 0.46 s and shouldn't be taken as a real crossover.
 
-**Table 6.** Server CPU seconds per sync at 0.1% churn, which is almost entirely the cost of hashing the table.
+**Table 6.** Server CPU seconds per sync at 0.1% churn, which is almost entirely the cost of hashing the table. Median [95% bootstrap interval], n = 3 per cell.
 
-| Rows | Naive | Sentinel | Injective |
+<!-- generated:hash_cpu -->
+| Rows | Hash, naive | Hash, sentinel | Hash, injective |
 | --- | --- | --- | --- |
-| 10,000 | 0.18 | 0.18 | 0.41 |
-| 100,000 | 1.03 | 2.05 | 2.22 |
-| 1,000,000 | 10.48 | 21.53 | 22.59 |
+| 10,000 | 0.18 | 0.18 [0.17–0.18] | 0.41 [0.40–0.43] |
+| 100,000 | 1.03 [1.03–1.04] | 2.05 [2.04–2.06] | 2.22 [2.19–2.22] |
+| 1,000,000 | 10.48 [10.45–10.52] | 21.53 [21.40–21.66] | 22.59 [22.56–22.64] |
+<!-- /generated -->
 
-H2 also said the injective encoding comes at negligible cost. That's true against the sentinel encoding: at a million rows the injective version used 22.6 CPU seconds against 21.5, about 5% more. It's not true against the naive encoding, which used 10.5 seconds, less than half. But since the naive one is the encoding that drops NULLs, the comparison that matters is with the sentinel one, not the naive one.
+H2 also said the injective encoding comes at negligible cost. That holds against the sentinel encoding at the larger sizes: at a million rows the injective version used 22.59 CPU seconds against 21.53, about 5% more, and the intervals do not overlap. At 100,000 rows the gap was about 8% (2.22 against 2.05). At 10,000 rows the injective encoding used 2.3 times the CPU of the sentinel one (0.41 against 0.18 s), although both took under half a second. It's not true against the naive encoding, which used 10.48 seconds at a million rows, less than half. But since the naive one is the encoding that drops NULLs, the comparison that matters is with the sentinel one. On wall-clock time the picture is noisier: at 10% churn the injective median was 66 s against 45 s for the sentinel encoding, but the injective runs ranged from 40 to 67 s, so that difference is not established.
 
-**Table 7.** WAL written by the source's update workload per updated row (median over runs with churn of 10% or more). The source table was at `REPLICA IDENTITY FULL` only for the runs testing the full-identity CDC variant.
+**Table 7.** WAL written by the source's update workload per updated row (median over runs with churn of 10% or more). The source table was at `REPLICA IDENTITY FULL` only for the runs testing the full-identity CDC variant. Median [95% bootstrap interval]; n is the number of runs (3 sizes × 4 churn levels × 3 runs).
 
-| Replica identity | WAL bytes per update |
-| --- | --- |
-| `DEFAULT` (the six other strategy runs) | 347 to 535 |
-| `FULL` | 3,680 |
+<!-- generated:wal -->
+| Strategy running | Replica identity | n | WAL bytes per update |
+| --- | --- | --- | --- |
+| Full reload | `DEFAULT` | 36 | 488 [366–622] |
+| Hash, naive | `DEFAULT` | 36 | 417 [335–697] |
+| Hash, sentinel | `DEFAULT` | 36 | 535 [355–708] |
+| Hash, injective | `DEFAULT` | 36 | 533 [352–676] |
+| Timestamp | `DEFAULT` | 36 | 424 [338–596] |
+| CDC, default | `DEFAULT` | 36 | 347 [334–369] |
+| CDC, full | `FULL` | 36 | 3,680 [3,446–4,412] |
+<!-- /generated -->
 
-You can see H4's WAL cost plainly. Each update wrote about 3,680 bytes under `FULL` against 347–535 under `DEFAULT`, roughly 7 to 10.6 times as much, because the whole old row, wide column and all, goes into the log.
+You can see H4's WAL cost plainly. Each update wrote a median of 3,680 bytes under `FULL` against medians of 347–535 under `DEFAULT`, roughly 7 to 10.6 times as much, and the intervals are far apart (3,446 or more against 708 or less), because the whole old row, wide column and all, goes into the log.
 
 One more thing worth mentioning. The first CDC sync after setup was slow at a million rows, taking 34–37 s instead of well under a second, because the replication slot had to read through the WAL from the initial snapshot copy. It only hits the first repeat at 0.1% churn and doesn't shift the medians in Table 4.
+
+### 4.4 CDC cost in strategy-level units (H4)
+
+**Table 8.** CDC at 1,000,000 rows, median of 3 runs [95% bootstrap interval].
+
+<!-- generated:cdc_cost -->
+| Variant | Churn | Rows applied | WAL from source updates (MB) | WAL written by the sync (MB) | Server CPU (s) | Client CPU (s) | Wall time (s), implementation-dependent |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CDC, default | 0.1% | 1,000 | 12 [11–15] | 11 [10–21] | 0.07 [0.07–14] | 0.04 [0.03–0.05] | 0.13 [0.08–34] |
+| CDC, default | 1% | 10,000 | 21 [11–53] | 20 [10–51] | 0.35 [0.33–0.36] | 0.29 [0.28–0.32] | 0.41 [0.40–0.50] |
+| CDC, default | 10% | 100,000 | 35 [35–40] | 30 [28–37] | 2.89 [2.77–2.99] | 3.15 [3.07–3.17] | 3.72 [3.43–3.82] |
+| CDC, default | 30% | 300,000 | 227 [124–231] | 203 [84–215] | 8.24 [7.38–8.32] | 8.97 [8.26–9.34] | 11 [10–11] |
+| CDC, default | 60% | 600,000 | 367 [275–367] | 310 [297–457] | 17 [17–18] | 18 [17–18] | 22 |
+| CDC, default | 100% | 1,000,000 | 560 [460–658] | 659 [544–668] | 29 [27–29] | 28 [28–30] | 37 [36–41] |
+| CDC, full | 0.1% | 1,000 | 15 [13–18] | 21 [18–28] | 0.15 [0.15–15] | 0.05 [0.05–0.06] | 0.26 [0.23–37] |
+| CDC, full | 1% | 10,000 | 58 [44–112] | 118 [104–166] | 1.41 [1.30–1.54] | 0.44 [0.43–0.46] | 1.81 [1.80–4.40] |
+| CDC, full | 10% | 100,000 | 459 [457–571] | 1,245 [1,239–1,283] | 13 [12–14] | 4.54 [4.46–4.78] | 31 [26–32] |
+| CDC, full | 30% | 300,000 | 1,474 [1,457–1,767] | 3,930 [3,755–4,218] | 48 [46–49] | 15 | 158 [146–169] |
+| CDC, full | 60% | 600,000 | 3,561 [3,293–3,585] | 9,633 [8,898–10,568] | 99 [96–102] | 30 | 361 [331–392] |
+| CDC, full | 100% | 1,000,000 | 5,311 [5,224–5,628] | 14,063 [13,890–16,260] | 172 [165–178] | 49 [47–51] | 632 [576–641] |
+<!-- /generated -->
 
 ## 5. Discussion
 
@@ -223,7 +336,7 @@ The split between missed and misapplied rows is inferred from the data, not dire
 
 We count rows, not events. A row changed several times and never copied counts once, so our rates understate how many change events were lost when the same rows change repeatedly. We also only compare the final state after the last sync. A row that was stale for a while and correct at the end doesn't count, so the study says nothing about how far behind a target can fall.
 
-The seed fixes the data and the order of changes but not the timing. In the concurrent experiment, thread scheduling, sleep granularity and commit latency vary between runs and machines, which is why each setting was repeated three times and ranges are reported. The late-commit results also depend on the surrounding traffic. The watermark only moves past an open transaction when another transaction with a later stamp commits first; we supplied that traffic with a session committing every 10 ms. With no other traffic, the same open transactions would not have caused any misses.
+The seed fixes the data and the order of changes but not the timing. In the concurrent experiment, thread scheduling, sleep granularity and commit latency vary between runs and machines, which is why each setting was repeated three times and ranges are reported. Three runs is few. The bootstrap intervals on the cost medians are just the observed ranges, with about 75% coverage, and one slow run can widen them a lot, as at 100,000 rows and 30% churn, where the three full reloads took 4.99, 8.02 and 8.77 s. Small timing differences, especially at 10,000 and 100,000 rows, should not be read as real. The late-commit results also depend on the surrounding traffic. The watermark only moves past an open transaction when another transaction with a later stamp commits first; we supplied that traffic with a session committing every 10 ms. With no other traffic, the same open transactions would not have caused any misses.
 
 We tested one watermark design, the newest stamp seen with a strict `>` comparison. A watermark taken from the time of extraction, or a `>=` comparison, would behave differently, especially with identical stamps. Clock skew and reordering were simulated by offsetting the stamp expression inside one database, not by running real machines with drifting clocks.
 
@@ -244,6 +357,34 @@ Image digests and package versions are pinned, and every run records its configu
 ## 7. Conclusion
 
 We measured four change-detection strategies under conditions designed to break them. Timestamp detection and the two non-injective hash encodings each lost changes under at least one condition. The injective hash encoding and log-based CDC never lost a change. CDC's only failure came from an applier that didn't handle unchanged large values. Timestamp detection was the most fragile: it needs commit-ordered stamps, and a lookback window only helps up to the longest transaction, at a cost that climbs with both the window and sync frequency. An injective hash encoding got rid of the false "no change" results that the common encodings produce, for about the same CPU as the sentinel approach. On cost, at a million rows a full reload was as fast as or faster than every incremental strategy except default-identity CDC once 30% of the table changed between runs, with crossovers somewhere between 10% and 30%. All four hypotheses held, with two catches: the injective encoding's cost is negligible only relative to the sentinel encoding, and `REPLICA IDENTITY FULL` only works for consumers that read the old-row image.
+
+## Appendix: cost at the smaller table sizes
+
+**Table A1.** Median seconds per sync at 10,000 rows [95% bootstrap interval], n = 3 per cell.
+
+<!-- generated:cost_10000 -->
+| Churn | Full reload | Hash, naive | Hash, sentinel | Hash, injective | Timestamp | CDC, default | CDC, full |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.1% | 0.46 [0.46–0.49] | 0.18 | 0.18 | 0.41 [0.41–0.43] | 0.00 | 0.07 [0.07–0.08] | 0.07 [0.07–0.08] |
+| 1% | 0.45 [0.44–0.45] | 0.19 [0.18–0.19] | 0.18 | 0.42 | 0.01 | 0.07 | 0.08 |
+| 10% | 0.46 | 0.23 [0.23–0.24] | 0.23 [0.23–0.25] | 0.47 | 0.06 | 0.10 | 0.17 [0.16–0.17] |
+| 30% | 0.46 [0.45–0.46] | 0.35 | 0.35 | 0.58 [0.58–0.59] | 0.17 | 0.17 | 0.39 [0.37–0.42] |
+| 60% | 0.47 [0.47–0.49] | 0.53 [0.52–0.53] | 0.53 [0.52–0.53] | 0.77 [0.75–0.77] | 0.34 [0.33–0.36] | 0.29 [0.27–0.30] | 0.75 [0.71–0.83] |
+| 100% | 0.48 [0.47–0.48] | 0.76 [0.74–1.59] | 0.74 [0.74–0.76] | 1.03 [1.03–1.44] | 0.57 [0.56–0.58] | 0.44 [0.44–0.46] | 1.30 [1.26–1.37] |
+<!-- /generated -->
+
+**Table A2.** Median seconds per sync at 100,000 rows [95% bootstrap interval], n = 3 per cell.
+
+<!-- generated:cost_100000 -->
+| Churn | Full reload | Hash, naive | Hash, sentinel | Hash, injective | Timestamp | CDC, default | CDC, full |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.1% | 7.15 [4.83–7.86] | 1.04 [1.04–1.05] | 2.05 | 2.21 [2.20–2.22] | 0.01 | 1.08 [1.08–1.43] | 1.11 [1.09–1.45] |
+| 1% | 4.76 [4.75–7.37] | 1.12 [1.11–1.14] | 2.16 [2.14–4.74] | 2.31 [2.30–2.31] | 0.09 [0.08–0.09] | 1.12 [1.12–1.15] | 0.11 [0.11–0.12] |
+| 10% | 4.89 [4.87–7.62] | 1.83 | 3.73 [2.90–4.30] | 3.25 [3.24–3.66] | 0.75 [0.72–0.77] | 1.42 [1.42–1.45] | 1.38 [1.24–3.81] |
+| 30% | 8.02 [4.99–8.77] | 6.35 [5.92–7.47] | 4.43 [4.40–5.92] | 7.02 [5.06–7.16] | 2.38 [2.17–3.31] | 2.20 [2.09–4.56] | 5.37 [4.80–6.06] |
+| 60% | 6.85 [5.00–7.65] | 9.90 [9.00–9.94] | 10 [9.81–12] | 11 [11–14] | 7.40 [7.31–8.11] | 2.19 [2.18–2.69] | 11 [9.94–12] |
+| 100% | 7.64 [5.10–7.93] | 14 [13–16] | 15 [12–18] | 17 [16–20] | 11 [10–14] | 3.43 [3.29–3.54] | 19 [18–20] |
+<!-- /generated -->
 
 ## References
 
