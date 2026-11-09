@@ -7,3 +7,13 @@ results/*.log
 results/dev/
 results/incomplete/
 *.pem
+.env
+.env.*
+pgdata/
+*.key
+# OS and editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
