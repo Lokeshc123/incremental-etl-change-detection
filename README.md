@@ -2,7 +2,7 @@
 
 A systematic, reproducible characterization of how often four change-detection strategies (full reload, row hashing, timestamp detection and log-based CDC) silently miss or misapply changes on PostgreSQL 17.11, and what each fix costs.
 
-**Author:** Lokesh Chauhan · **Contact:** lokeshchauhan629 [at] gmail [dot] com · **Full write-up:** [REPORT.md](REPORT.md)
+**Author:** Lokesh Chauhan · **Contact:** [lokeshchauhan629@gmail.com](mailto:lokeshchauhan629@gmail.com) · **Full write-up:** [REPORT.md](REPORT.md)
 
 The failure mechanisms were already documented by practitioners. This study measures how often they cause silent errors and what each fix costs, on seeded synthetic data with every run kept.
 
