@@ -234,7 +234,7 @@ All 21 correctness checks at the end of the cost runs were clean, so the timings
 
 ![Median seconds per sync against churn at one million rows](figures/cost_1m.png)
 
-*Figure 2. One million rows, median of 3 runs, with both axes on a log scale. Whiskers show the range of the 3 runs (min to max). The long whiskers for CDC at 0.1% churn are the first sync after setup (see the end of this section). Hashing is shown with the injective encoding; from 30% churn upwards the other two encodings are within 15% of it (Table 4).*
+*Figure 2. One million rows, median of 3 runs, with both axes on a log scale. Whiskers show the range of the 3 runs (min to max). The exception is CDC at 0.1% churn: there the first sync after setup (34 and 37 s, see the end of this section) is drawn as a hollow marker, and the whisker covers the other two runs. Hashing is shown with the injective encoding; from 30% churn upwards the other two encodings are within 15% of it (Table 4).*
 
 **Table 4.** Median seconds per sync at 1,000,000 rows [range of 3 runs, min to max]. The range is left out where all three runs round to the same value. Tables A1 and A2 in the appendix give the same for 10,000 and 100,000 rows.
 

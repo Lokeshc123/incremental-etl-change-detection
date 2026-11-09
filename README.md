@@ -31,7 +31,7 @@ Rows left wrong (missed or misapplied) after the final sync, per change applied 
 
 ![Median seconds per sync against churn at 1,000,000 rows, for five strategies](figures/cost_1m.png)
 
-*Median seconds per sync at 1,000,000 rows, 3 runs per point; whiskers show the range of the 3 runs (min to max). Full reload is flat; every other strategy except default-identity CDC crosses it between 10% and 30% churn. CDC times come from a row-by-row Python applier and are upper bounds for the strategy ([Report §4.4](REPORT.md#44-cdc-cost-in-strategy-level-units-h4)).*
+*Median seconds per sync at 1,000,000 rows, 3 runs per point; whiskers show the range of the 3 runs (min to max). Hollow markers: the first CDC sync after setup, kept out of the whiskers ([Report §4.3](REPORT.md#43-cost-against-table-size-and-churn-rq2-h3-and-the-cost-side-of-h2-and-h4)). Full reload is flat; every other strategy except default-identity CDC crosses it between 10% and 30% churn. CDC times come from a row-by-row Python applier and are upper bounds for the strategy ([Report §4.4](REPORT.md#44-cdc-cost-in-strategy-level-units-h4)).*
 
 ## Reproduce
 

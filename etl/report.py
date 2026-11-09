@@ -93,10 +93,11 @@ SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]
 MARKERS = ["o", "s", "^", "D", "v"]
 
 
-def figure(path, series, xlabel, ylabel, xticks, log=False, note=None):
+def figure(path, series, xlabel, ylabel, xticks, log=False, aside=None, aside_text=""):
     """series: {label: (xs, centres, lows, highs)}. Thin faint whiskers show the range, so they don't read as lines.
 
-    note: optional (x, y, text) pointing at one value. The legend sits above the plot.
+    aside: {label: [(x, y), ...]}, single runs kept out of the whiskers and drawn as hollow markers, with
+    aside_text next to the highest one. The legend sits above the plot.
     """
     plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.right": False})
     fig, ax = plt.subplots(figsize=(8, 4.8), dpi=150)
@@ -104,9 +105,13 @@ def figure(path, series, xlabel, ylabel, xticks, log=False, note=None):
         ax.errorbar(xs, ys, yerr=[[y - v for y, v in zip(ys, lo)], [v - y for y, v in zip(ys, hi)]], fmt="none",
                     ecolor=color, elinewidth=1, capsize=2, alpha=0.45)
         ax.plot(xs, ys, color=color, marker=marker, markersize=6, linewidth=2, label=label)
-    if note:
-        x, y, text = note
-        ax.annotate(text, (x, y), xytext=(10, -4), textcoords="offset points", fontsize=9, color="#52514e")
+    for label, color, marker in zip(series, SERIES, MARKERS):
+        if aside and label in aside:
+            ax.plot(*zip(*aside[label]), linestyle="none", marker=marker, markersize=6, markerfacecolor="white",
+                    color=color)
+    if aside:
+        x, y = max((p for ps in aside.values() for p in ps), key=lambda p: p[1])
+        ax.annotate(aside_text, (x, y), xytext=(10, -4), textcoords="offset points", fontsize=9, color="#52514e")
     if log:
         ax.set_xscale("log")
         ax.set_yscale("log")
@@ -316,14 +321,20 @@ def cost():
     first = [r["sync"]["seconds"] for r in m if r["strategy"].startswith("cdc") and r["churn"] == 0.001 and r["rep"] == 0]
     print(f"First CDC sync after setup, seconds per size and identity: {[round(x, 1) for x in first]}")
 
-    series = {}
+    # The first CDC sync after setup reads the WAL of the initial copy: drawn on its own, not as part of the range.
+    warmup = lambda r: r["strategy"].startswith("cdc") and r["churn"] == CHURNS[0] and r["rep"] == 0  # noqa: E731
+    series, aside = {}, {}
     for s in ("full_reload", "hash_injective", "ts_clock", "cdc_default_aware", "cdc_full_aware"):
-        series[NAMES[s]] = (CHURNS, [med[1_000_000, s, c] for c in CHURNS],
-                            [min(runs(1_000_000, s, c)) for c in CHURNS], [max(runs(1_000_000, s, c)) for c in CHURNS])
-    slow = max(runs(1_000_000, "cdc_full_aware", CHURNS[0]))
+        spread = [[r["sync"]["seconds"] for r in m if r["rows"] == 1_000_000 and r["strategy"] == s and r["churn"] == c
+                   and not warmup(r)] for c in CHURNS]
+        series[NAMES[s]] = (CHURNS, [med[1_000_000, s, c] for c in CHURNS], list(map(min, spread)),
+                            list(map(max, spread)))
+        aside[NAMES[s]] = [(r["churn"], r["sync"]["seconds"]) for r in m
+                           if r["rows"] == 1_000_000 and r["strategy"] == s and warmup(r)]
     figure("figures/cost_1m.png", series, "Share of rows changed since the last sync (log scale)",
            "Median seconds per sync, 1,000,000 rows\n(log scale; whiskers: range of 3 runs, min to max)",
-           [(c, churn(c)) for c in CHURNS], log=True, note=(CHURNS[0], slow, "first CDC sync after setup"))
+           [(c, churn(c)) for c in CHURNS], log=True, aside={k: v for k, v in aside.items() if v},
+           aside_text="hollow: first CDC sync after setup")
     return blocks
 
 
