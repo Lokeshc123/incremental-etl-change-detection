@@ -1,6 +1,6 @@
 # When incremental ETL change detection silently misses changes
 
-**Lokesh Chauhan** · https://github.com/Lokeshc123/incremental-etl-change-detection
+**Lokesh Chauhan** · lokeshchauhan629@gmail.com · https://github.com/Lokeshc123/incremental-etl-change-detection
 
 ## Problem
 
@@ -13,7 +13,7 @@ A systematic, reproducible characterization on PostgreSQL 17.11. Four strategies
 ## Key findings
 
 1. **Late commits.** Without a lookback, timestamp detection missed 79.0% of changes made in held-open transactions (11,375 of 14,400; 95% CI 78.3% to 79.7%). A window of twice the stamp-to-commit gap missed 0 of 14,400 (95% upper bound 0.021%), but no fixed window helped against a transaction held open longer than the window.
-2. **Hash encodings.** The naive `concat_ws` encoding missed 200 of 200 NULL shifts, and the dbt-style sentinel encoding missed 76 of 156 delimiter shifts. An injective encoding left 0 of 3,556 changes wrong (95% upper bound 0.084%), for about 5% more CPU than the sentinel encoding at 1,000,000 rows.
+2. **Hash encodings.** The naive `concat_ws` encoding missed 200 of 200 NULL shifts, and the dbt-style sentinel encoding missed 76 of 156 delimiter shifts. An injective encoding left 0 of 3,556 changes wrong (95% upper bound 0.084%), for about 5% more CPU than the sentinel encoding at 1,000,000 rows but 2.3 times as much at 10,000 rows.
 3. **CDC and cost.** Log-based CDC missed 0 of 3,556 committed changes, but a naive applier wrote NULL over 193 of 200 unchanged large values. On the test VM at 1,000,000 rows, hashing and timestamp detection lost their cost advantage over a full reload between 10% and 30% churn.
 
 ## Limitations
