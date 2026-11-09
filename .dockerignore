@@ -6,3 +6,4 @@ results/
 *.pem
 .env
 .env.*
+CLAUDE.md
