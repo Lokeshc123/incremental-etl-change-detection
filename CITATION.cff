@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+title: "When incremental ETL change detection silently misses changes: a characterization on PostgreSQL"
+authors:
+  - family-names: Chauhan
+    given-names: Lokesh
+version: 1.0.0
+license: MIT
+repository-code: "https://github.com/Lokeshc123/incremental-etl-change-detection"
+type: software
+preferred-citation:
+  type: report
+  title: "When incremental ETL change detection silently misses changes: a characterization on PostgreSQL"
+  authors:
+    - family-names: Chauhan
+      given-names: Lokesh
+  year: 2026
+  url: "https://github.com/Lokeshc123/incremental-etl-change-detection"
