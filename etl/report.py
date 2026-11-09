@@ -93,7 +93,7 @@ SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]
 MARKERS = ["o", "s", "^", "D", "v"]
 
 
-def figure(path, series, xlabel, ylabel, xticks, log=False, aside=None, aside_text=""):
+def figure(path, series, xlabel, ylabel, xticks, log=False, aside=None, aside_text="", whiskers=True):
     """series: {label: (xs, centres, lows, highs)}. Thin faint whiskers show the range, so they don't read as lines.
 
     aside: {label: [(x, y), ...]}, single runs kept out of the whiskers and drawn as hollow markers, with
@@ -102,8 +102,9 @@ def figure(path, series, xlabel, ylabel, xticks, log=False, aside=None, aside_te
     plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.right": False})
     fig, ax = plt.subplots(figsize=(8, 4.8), dpi=150)
     for (label, (xs, ys, lo, hi)), color, marker in zip(series.items(), SERIES, MARKERS):
-        ax.errorbar(xs, ys, yerr=[[y - v for y, v in zip(ys, lo)], [v - y for y, v in zip(ys, hi)]], fmt="none",
-                    ecolor=color, elinewidth=1, capsize=2, alpha=0.45)
+        if whiskers:
+            ax.errorbar(xs, ys, yerr=[[y - v for y, v in zip(ys, lo)], [v - y for y, v in zip(ys, hi)]], fmt="none",
+                        ecolor=color, elinewidth=1, capsize=2, alpha=0.45)
         ax.plot(xs, ys, color=color, marker=marker, markersize=6, linewidth=2, label=label)
     for label, color, marker in zip(series, SERIES, MARKERS):
         if aside and label in aside:
@@ -115,6 +116,10 @@ def figure(path, series, xlabel, ylabel, xticks, log=False, aside=None, aside_te
     if log:
         ax.set_xscale("log")
         ax.set_yscale("log")
+        # Top at the next power of ten, so it is labelled; bottom just below the smallest value drawn.
+        drawn = [v for _, ys, lo, hi in series.values() for v in ys + (lo + hi if whiskers else [])]
+        drawn += [y for ps in (aside or {}).values() for _, y in ps]
+        ax.set_ylim(min(drawn) / 1.3, 10 ** math.ceil(math.log10(max(drawn))))
     ax.set_xticks([v for v, _ in xticks], [t for _, t in xticks])
     ax.minorticks_off() if log else None
     ax.grid(axis="y", color="#e1e0d9")
@@ -335,6 +340,10 @@ def cost():
            "Median seconds per sync, 1,000,000 rows\n(log scale; whiskers: range of 3 runs, min to max)",
            [(c, churn(c)) for c in CHURNS], log=True, aside={k: v for k, v in aside.items() if v},
            aside_text="hollow: first CDC sync after setup")
+    # README version: medians only; the ranges are in the report's Table 4 and figure.
+    figure("figures/cost_1m_readme.png", series, "Share of rows changed since the last sync (log scale)",
+           "Median seconds per sync, 1,000,000 rows\n(log scale; median of 3 runs)",
+           [(c, churn(c)) for c in CHURNS], log=True, whiskers=False)
     return blocks
 
 
