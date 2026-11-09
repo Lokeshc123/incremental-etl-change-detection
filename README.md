@@ -1,51 +1,65 @@
-# incremental-etl-change-detection
+# When incremental ETL change detection silently misses changes
 
-An independent empirical study: a systematic, reproducible characterization of when incremental ETL change-detection strategies silently miss or misapply changes, and what each strategy costs. PostgreSQL only. Synthetic data only, from a seeded generator.
+A systematic, reproducible characterization of how often four change-detection strategies (full reload, row hashing, timestamp detection and log-based CDC) silently miss or misapply changes on PostgreSQL 17.11, and what each fix costs.
 
-## Status / TODO
+**Author:** Lokesh Chauhan · **Contact:** lokeshchauhan629@gmail.com · **Full write-up:** [REPORT.md](REPORT.md)
 
-Build order (see `CLAUDE.md`). Tick a step when its tests pass.
+The failure mechanisms were already documented by practitioners. This study measures how often they cause silent errors and what each fix costs, on seeded synthetic data with every run kept.
 
-- [x] 1. Docker Compose + PostgreSQL (`wal_level=logical`)
-- [x] 2. Seeded synthetic data generator
-- [x] 3. Full reload + correctness comparison
-- [x] 4. Row hashing (three encodings)
-- [x] 5. Timestamp detection (stamping and lookback variants). The stretch snapshot-xmin watermark is not built.
-- [x] 6. Log-based CDC
-- [x] 7. Experiment runner, then the adversarial conditions
-- [x] Run the full grids under Docker Compose (Azure `Standard_D4s_v5`, P30 disk; see `REPORT.md` §3.5)
-- [x] Write-up, including threats to validity (mandatory): `REPORT.md`
+## Key findings
 
-Open items:
+- **Late commits defeat timestamp detection, and a window of twice the stamp-to-commit gap closed the hole in every run (H1: supported).** Without a lookback, timestamp detection missed 11,375 of 14,400 changes in held-open transactions across a 24-setting grid (79.0%, 95% CI 78.3% to 79.7%). A window equal to the gap still missed 10 of 14,400 (in 2 of 72 runs). Twice the gap missed 0 of 14,400 (95% upper bound 0.021% per change, 4.2% per run). A transaction held open for 5 s beat a 2 s window in 3 of 3 runs. [Report §4.2](REPORT.md#42-late-commits-and-the-size-of-the-lookback-window-h1-rq3)
+- **Common hash encodings report "no change" for rows that changed; an injective one did not (H2: partly supported).** The naive `concat_ws` encoding missed 200 of 200 NULL shifts (95% CI 98.1% to 100%). The dbt-style sentinel encoding missed 76 of 156 delimiter shifts (48.7%, 95% CI 41.0% to 56.5%). The injective `row(...)::text` encoding left 0 of 3,556 changes wrong (95% upper bound 0.084%). Its CPU cost at 1M rows was 22.59 s against 21.53 s for the sentinel encoding (n = 3 each, intervals do not overlap), but 2.3 times the sentinel's at 10,000 rows, so "negligible cost" holds only for the larger tables. [Report §4.1](REPORT.md#41-which-conditions-break-which-strategy-rq1-h2-h4), [§4.3](REPORT.md#43-cost-against-table-size-and-churn-rq2-h3-and-the-cost-side-of-h2-and-h4)
+- **On our test VM at 1M rows, a full reload caught up with hashing and timestamp detection between 10% and 30% churn (H3: partly supported).** At 30% churn hashing took 108 to 122 s (medians of the three encodings) against 74 s [74–75] for a full reload. Timestamp detection was level with it (76 s [75–82]; n = 3 per cell). The crossover moved to lower churn as the table grew: 30% to 60% at 100,000 rows. Contrary to H3, hashing cost also grew with churn, from 11 s to 431 s. These are measured values for one machine and one table shape, not general constants. [Report §4.3](REPORT.md#43-cost-against-table-size-and-churn-rq2-h3-and-the-cost-side-of-h2-and-h4)
+- **Log-based CDC missed nothing; the naive applier corrupted unchanged large values (H4: supported as reworded, see below).** All four CDC variants missed 0 of 3,556 committed changes each (95% upper bound 0.084%). Under `REPLICA IDENTITY DEFAULT`, the naive applier wrote NULL over 193 of 200 updates that left the TOASTed column unchanged (96.5%, 95% CI 93.0% to 98.3%). `REPLICA IDENTITY FULL` makes the value available, at 3,680 bytes of WAL per update against 347 to 535 under `DEFAULT` (medians, n = 36 runs each). [Report §4.1](REPORT.md#41-which-conditions-break-which-strategy-rq1-h2-h4), [§4.4](REPORT.md#44-cdc-cost-in-strategy-level-units-h4)
 
-- H4 was reworded after measurement. With `pgoutput`, the new-row image marks an untouched TOASTed column as unchanged under `REPLICA IDENTITY FULL` as well as `DEFAULT`; under `FULL` the value is in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL`. An applier that reads only the new-row image is not one of the tested variants.
-- The report uses `results/raw/20261002T170614Z_matrix`, `20261002T195551Z_late_commit` and `20261002T203510Z_cost`. The other folders are earlier runs: a laptop `matrix` under Docker Desktop, and a `late_commit` made before the classification fix (see its `NOTE.md`). `python -m etl.report` regenerates the report's tables and the SVGs in `figures/`.
-- The default `cost` grid goes up to 1,000,000 rows (about 3.3 GB each for source and target) and needs a disk that sustains well over 50 MB/s of writes; see the threats to validity on disk throttling.
-- Raw results under `results/raw/` are committed, except `--quick` smoke runs. Runs made on the Windows dev instance are kept in `results/dev/`, which is not committed and not for the write-up.
+Rows left wrong (missed or misapplied) after the final sync, per change applied (one seeded run per cell; [Report Table 1b](REPORT.md#41-which-conditions-break-which-strategy-rq1-h2-h4) has 95% intervals). A 0% cell with n = 200 has a 95% upper bound of 1.5%.
 
-## Run
+<!-- generated:readme_matrix -->
+| Strategy | `null_shift` | `delim_shift` | `same_timestamp` | `clock_skew_behind` | `long_tx` | `unchanged_toast` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Hash, naive `concat_ws` | 100% (200/200) | 51.3% (80/156) | 0% (0/400) | 0% (0/400) | 0% (0/200) | 0% (0/200) |
+| Hash, sentinel (dbt-style) | 0% (0/200) | 48.7% (76/156) | 0% (0/400) | 0% (0/400) | 0% (0/200) | 0% (0/200) |
+| Hash, injective | 0% (0/200) | 0% (0/156) | 0% (0/400) | 0% (0/400) | 0% (0/200) | 0% (0/200) |
+| Timestamp, `clock_timestamp()` | 0% (0/200) | 0% (0/156) | 50.0% (200/400) | 50.0% (200/400) | 100% (200/200) | 0% (0/200) |
+| Timestamp, 10 s lookback | 0% (0/200) | 0% (0/156) | 0% (0/400) | 0% (0/400) | 0% (0/200) | 0% (0/200) |
+| CDC, `DEFAULT`, naive applier | 100% (200/200) | 100% (156/156) | 94.5% (378/400) | 94.5% (378/400) | 201/200 † | 96.5% (193/200) |
+| CDC, `DEFAULT`, TOAST-aware applier | 0% (0/200) | 0% (0/156) | 0% (0/400) | 0% (0/400) | 0% (0/200) | 0% (0/200) |
+<!-- /generated -->
+
+† 201 rows: the count includes the one row the background session updates, so no rate is given.
+
+![Median seconds per sync against churn at 1,000,000 rows, for five strategies](figures/cost_1m.png)
+
+*Median seconds per sync at 1,000,000 rows, 3 runs per point; whiskers show the range. Full reload is flat; every other strategy except default-identity CDC crosses it between 10% and 30% churn. CDC times come from a row-by-row Python applier and are upper bounds for the strategy ([Report §4.4](REPORT.md#44-cdc-cost-in-strategy-level-units-h4)).*
+
+## Reproduce
 
 ```
 docker compose run --rm --build runner
 ```
 
-This builds the runner image, starts PostgreSQL 17.11 with `wal_level=logical` and `track_commit_timestamp=on`, and runs every experiment at full size. Image digests and Python package versions are pinned in `docker-compose.yml`, `Dockerfile` and `requirements.txt`.
+This one command builds the runner image, starts PostgreSQL 17.11 (pinned by digest) with `wal_level=logical` and `track_commit_timestamp=on`, and runs all three experiments at full size. Each run writes to a new `results/raw/<UTC timestamp>_<experiment>/` folder with `config.json` (seed, parameters, versions, server settings) and `results.jsonl`. A run never writes into an existing folder.
+
+- **Hardware for the reported runs:** one Azure `Standard_D4s_v5` VM (4 vCPUs, 16 GB RAM) with a Premium SSD at the P30 tier ([Report §3.5](REPORT.md#35-environment)).
+- **Expected runtime:** several hours. The total wall time was not recorded. The `cost` experiment alone spent 17,748 s (4.9 h) in timed syncs and workloads, not counting table loads. The 1M-row grid needs a disk that sustains well over 50 MB/s of writes; see the threats to validity on disk throttling.
+
+Regenerate the report's tables, the README table and the figures from the committed raw results, without running any experiment:
+
+```
+python -m etl.report                                              # with requirements.txt installed
+docker compose run --rm --no-deps -v .:/app runner python -m etl.report   # or in the runner image
+```
+
+Other commands:
 
 ```
 docker compose run --rm runner python -m etl.run --quick              # small grids: smoke-test the harness
 docker compose run --rm runner python -m etl.run matrix late_commit   # chosen experiments
-docker compose run --rm runner python -m unittest discover -s tests   # test suite (about 80 s)
+docker compose run --rm runner python -m unittest discover -s tests   # test suite
 ```
 
-Each run creates `results/raw/<UTC timestamp>_<experiment>/` with `config.json` (parameters, seed, versions, server settings) and `results.jsonl` (one measurement per line). A run never writes into an existing directory.
-
-| Experiment | Answers | What it does |
-| --- | --- | --- |
-| `matrix` | RQ1, H2, H4 | Every condition against every strategy; counts missed and misapplied rows after a final sync. |
-| `late_commit` | H1, RQ3 | Timestamp detection while transactions stay open after stamping; sweeps stamp expression, time before the write, hold time, extraction interval and lookback. |
-| `cost` | RQ2, H3, cost side of H2 and H4 | Table size by churn by strategy; runtime, rows read and written, buffer traffic, CPU time, WAL volume. |
-
-Conditions in `matrix`: `baseline`, `hard_delete`, `soft_delete`, `unchanged_toast`, `same_timestamp`, `clock_skew_ahead`, `clock_skew_behind`, `out_of_order`, `null_shift`, `delim_shift`, `long_tx`. Their definitions are in `etl/run.py`.
+The report uses `results/raw/20261002T170614Z_matrix`, `20261002T195551Z_late_commit` and `20261002T203510Z_cost`. The other committed folders are earlier runs: a laptop `matrix` under Docker Desktop, and a `late_commit` made before a fix to the missed/misapplied classification (see its `NOTE.md` and the threats to validity).
 
 ### Without Docker (development only)
 
@@ -60,9 +74,31 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
 .venv/Scripts/python -m etl.run --quick
 ```
 
+## Repo map
+
+- `REPORT.md`: the full write-up (method, results, threats to validity, future work).
+- `docs/research-summary.md`: one-page summary.
+- `etl/`: generator (`gen.py`), strategies (`strategies.py`, `cdc.py`), correctness comparison (`compare.py`), experiment runner (`run.py`), tables and figures (`report.py`).
+- `tests/`: unit and integration tests (integration tests need PostgreSQL).
+- `results/raw/`: raw results, one folder per run, never overwritten.
+- `figures/`: PNG figures generated by `etl/report.py`.
+- `notes/literature.md`: reading notes on related work.
+- `docker-compose.yml`, `Dockerfile`, `requirements.txt`: pinned environment.
+- `CLAUDE.md`: project rules and the frozen scope.
+- `CITATION.cff`, `LICENSE`: how to cite; MIT licence.
+
+## Experiments
+
+| Experiment | Answers | What it does |
+| --- | --- | --- |
+| `matrix` | RQ1, H2, H4 | Every condition against every strategy; counts missed and misapplied rows after a final sync. |
+| `late_commit` | H1, RQ3 | Timestamp detection while transactions stay open after stamping; sweeps stamp expression, time before the write, hold time, extraction interval and lookback. |
+| `cost` | RQ2, H3, cost side of H2 and H4 | Table size by churn by strategy; runtime, rows read and written, buffer traffic, CPU time, WAL volume. |
+
+Conditions in `matrix`: `baseline`, `hard_delete`, `soft_delete`, `unchanged_toast`, `same_timestamp`, `clock_skew_ahead`, `clock_skew_behind`, `out_of_order`, `null_shift`, `delim_shift`, `long_tx`. Their definitions are in `etl/run.py`. The stretch snapshot-xmin watermark was not built.
+
 ## Design decisions that shape the measurements
 
-These belong in the write-up (method and threats to validity).
 
 - **Layout.** `src.items` and `tgt.items` live in one database. Columns: `id`, `a`, `b` (short nullable text), `amount`, `big` (about 3 kB of text, stored out of line), `is_deleted`, `updated_at`.
 - **Correctness comparison** (`etl/compare.py`). One statement diffs target against source at one snapshot. A wrong target row counts as *misapplied* if it carries the current source version's `updated_at` and was written after that version committed (the strategy saw the change and wrote the wrong thing), otherwise as *missed*. Counts are rows left wrong at comparison time, not change events.
@@ -70,7 +106,11 @@ These belong in the write-up (method and threats to validity).
 - **Timestamp detection** takes rows with `updated_at > watermark - lookback` and moves the watermark to the newest stamp seen. The source has an index on `updated_at`.
 - **CDC** reads `pgoutput` messages from a logical replication slot through SQL and applies them one row at a time from Python, while the other strategies are single set-based SQL statements. Runtime comparisons across that boundary include client overhead.
 
-## Research questions
+## Research questions and hypotheses (written before the experiments were run)
+
+The text below is kept word for word. One exception to the heading: the last sentence of H4 was reworded after the measurements. It originally read: "`REPLICA IDENTITY FULL` removes this failure at a measurable cost in WAL volume." With `pgoutput`, the new-row image still marks an untouched TOASTed column as unchanged under `FULL`; the value is only in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL` in these runs. An applier that reads only the new-row image was not tested.
+
+### Research questions
 
 **RQ1:** Under which source conditions (long-running concurrent transactions, same-timestamp updates, clock skew, soft deletes, NULL-valued and delimiter-bearing columns, large TOASTed columns) do timestamp detection, row hashing and log-based CDC silently miss or misapply changes, and how often?
 
@@ -78,7 +118,7 @@ These belong in the write-up (method and threats to validity).
 
 **RQ3:** For timestamp detection, how large a lookback window eliminates missed changes, and what does it cost? (Stretch: compare with a snapshot-xmin watermark.)
 
-## Hypotheses
+### Hypotheses
 
 **H1 (late commit):** A change is missed when the extractor's watermark passes the row's timestamp before the row commits. The exposure window is (commit time − stamp time). `now()` returns the transaction start time, so it stretches that window to the whole transaction; `clock_timestamp()` narrows it but doesn't close it. The miss rate rises with (commit − stamp) and with extraction frequency. It falls to zero once the lookback window is at least the largest (commit − stamp) observed. No fixed window is safe when transaction duration is unbounded (idle-in-transaction).
 
@@ -97,3 +137,15 @@ An injective encoding (e.g. `row(...)::text` or length-prefixed fields) removes 
 
 - "Timestamp detection misses hard deletes" is already known from prior work. We measure it but don't present it as a finding.
 - Consistent snapshot + log interleaving (DBLog) is related work only, not an experiment.
+
+## Related work
+
+Section 2 of [REPORT.md](REPORT.md#2-background-and-related-work) places the study in the literature on snapshot differentials, ETL change capture and log-based CDC, and in practitioner sources (dbt-utils, Data Vault 2.0, Debezium). Reading notes are in [notes/literature.md](notes/literature.md).
+
+## How to cite
+
+Citation metadata is in [CITATION.cff](CITATION.cff); GitHub's "Cite this repository" button reads it.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

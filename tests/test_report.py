@@ -34,7 +34,8 @@ class Intervals(unittest.TestCase):
 
 
 class Fill(unittest.TestCase):
-    def test_replaces_blocks_and_rejects_mismatches(self):
+    def test_replaces_blocks(self):
         text = "a\n<!-- generated:t -->\nold\n<!-- /generated -->\nb"
-        self.assertEqual(fill(text, {"t": "new"}), "a\n<!-- generated:t -->\nnew\n<!-- /generated -->\nb")
-        self.assertRaises(ValueError, fill, text, {"t": "x", "u": "y"})
+        self.assertEqual(fill(text, {"t": "new", "u": "x"}),
+                         ("a\n<!-- generated:t -->\nnew\n<!-- /generated -->\nb", ["t"]))
+        self.assertRaises(KeyError, fill, text, {"u": "x"})

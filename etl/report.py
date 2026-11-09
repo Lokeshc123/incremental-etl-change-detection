@@ -139,6 +139,13 @@ MATRIX_COLUMNS = {"Full reload": ["full_reload"], "Hash, naive": ["hash_naive"],
                   "CDC, other three": ["cdc_default_aware", "cdc_full_naive", "cdc_full_aware"]}
 
 
+README_STRATEGIES = {"hash_naive": "Hash, naive `concat_ws`", "hash_sentinel": "Hash, sentinel (dbt-style)",
+                     "hash_injective": "Hash, injective", "ts_clock": "Timestamp, `clock_timestamp()`",
+                     "ts_clock_lookback10s": "Timestamp, 10 s lookback",
+                     "cdc_default_naive": "CDC, `DEFAULT`, naive applier",
+                     "cdc_default_aware": "CDC, `DEFAULT`, TOAST-aware applier"}
+
+
 def matrix():
     rows = load("matrix")
     conditions = list(dict.fromkeys(r["condition"] for r in rows))
@@ -184,6 +191,16 @@ def matrix():
                     len(clean_w), f"{nw:,}", pct(rule_of_three(nw)) if nw else ""])
     blocks["matrix_zero"] = table(["Strategy", "Conditions with 0 missed", "n", "95% bound on miss rate",
                                    "Conditions with 0 wrong", "n", "95% bound on miss + misapply rate"], out)
+
+    readme = ["null_shift", "delim_shift", "same_timestamp", "clock_skew_behind", "long_tx", "unchanged_toast"]
+    out = []
+    for s, label in README_STRATEGIES.items():
+        cells = [label]
+        for c in readme:
+            k = wrong[c, s]
+            cells.append(f"{k}/{n[c]} †" if k > n[c] else f"{pct(k / n[c])} ({k}/{n[c]})")
+        out.append(cells)
+    blocks["readme_matrix"] = table(["Strategy", *(f"`{c}`" for c in readme)], out)
     return blocks
 
 
@@ -320,23 +337,25 @@ BLOCK = re.compile(r"(<!-- generated:(\w+) -->\n).*?(\n<!-- /generated -->)", re
 
 
 def fill(text, blocks):
-    """Replace every generated block in text. Every block must be used exactly once."""
+    """Replace every generated block in text. Returns the new text and the names of the blocks it holds."""
     used = []
 
     def sub(match):
         used.append(match[2])
         return match[1] + blocks[match[2]] + match[3]
 
-    text = BLOCK.sub(sub, text)
-    if sorted(used) != sorted(blocks):
-        raise ValueError(f"blocks in report {sorted(used)} != generated {sorted(blocks)}")
-    return text
+    return BLOCK.sub(sub, text), used
 
 
 if __name__ == "__main__":
     blocks = {**matrix(), **late_commit(), **cost()}
-    with open(REPORT, encoding="utf-8") as f:
-        text = f.read()
-    with open(REPORT, "w", encoding="utf-8", newline="\n") as f:
-        f.write(fill(text, blocks))
-    print(f"Rewrote {len(blocks)} blocks in {REPORT}")
+    used = []
+    for path in (REPORT, "README.md"):
+        with open(path, encoding="utf-8") as f:
+            text, names = fill(f.read(), blocks)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        used += names
+    if sorted(used) != sorted(blocks):  # every generated block lands in exactly one place
+        raise ValueError(f"blocks in documents {sorted(used)} != generated {sorted(blocks)}")
+    print(f"Rewrote {len(blocks)} blocks in {REPORT} and README.md")
