@@ -1,6 +1,6 @@
 import unittest
 
-from etl.report import fill, median_ci, rule_of_three, wilson
+from etl.report import est, fill, rule_of_three, wilson
 
 
 class Intervals(unittest.TestCase):
@@ -22,15 +22,9 @@ class Intervals(unittest.TestCase):
         self.assertAlmostEqual(rule_of_three(200), 0.015)
         self.assertRaises(ValueError, rule_of_three, 0)
 
-    def test_median_ci(self):
-        self.assertIsNone(median_ci([1.0, 2.0]))
-        self.assertEqual(median_ci([4.0, 4.0, 4.0]), (4.0, 4.0))
-        # With three values a resampled median is one of them; each extreme has probability 7/27 > 2.5%.
-        self.assertEqual(median_ci([3.0, 1.0, 2.0]), (1.0, 3.0))
-        xs = [float(i) for i in range(101)]
-        lo, hi = median_ci(xs)
-        self.assertTrue(lo < 50 < hi)
-        self.assertEqual(median_ci(xs), (lo, hi))  # fixed seed: same answer every time
+    def test_median_with_range(self):
+        self.assertEqual(est([3.0, 1.0, 2.0]), "2.00 [1.00–3.00]")
+        self.assertEqual(est([4.0, 4.001, 4.0]), "4.00")  # range hidden when it rounds to one value
 
 
 class Fill(unittest.TestCase):

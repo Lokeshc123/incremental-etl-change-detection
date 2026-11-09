@@ -6,16 +6,15 @@ PNG figures in figures/. Prose outside those blocks is written by hand. Also pri
 import json
 import math
 import os
-import random
 import re
-from statistics import NormalDist, mean, median, quantiles
+from statistics import NormalDist, mean, median
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-RUNS = {  # the runs the report is based on: Azure Standard_D4s_v5, P30 disk, Docker Compose
+RUNS = {  # the runs the report is based on: Azure Standard_D4s_v5, Docker Compose; see results/ENVIRONMENT.md
     "matrix": "results/raw/20261002T170614Z_matrix",
     "late_commit": "results/raw/20261002T195551Z_late_commit",
     "cost": "results/raw/20261002T203510Z_cost",
@@ -27,21 +26,11 @@ NAMES = {"full_reload": "Full reload", "hash_naive": "Hash, naive", "hash_sentin
 METHODS = list(NAMES)
 CHURNS = [0.001, 0.01, 0.1, 0.3, 0.6, 1.0]
 SIZES = (10_000, 100_000, 1_000_000)
-BOOT_RESAMPLES, BOOT_SEED = 10_000, 20260101
 Z95 = NormalDist().inv_cdf(0.975)
 
 
-# --- interval estimates ---
-
-def median_ci(xs, resamples=BOOT_RESAMPLES, seed=BOOT_SEED):
-    """95% percentile-bootstrap interval for the median of xs. None when n < 3: too few values to resample."""
-    if len(xs) < 3:
-        return None
-    rng = random.Random(seed)
-    meds = [median(rng.choices(xs, k=len(xs))) for _ in range(resamples)]
-    q = quantiles(meds, n=40, method="inclusive")  # cut points at 2.5%, 5%, ..., 97.5%
-    return q[0], q[-1]
-
+# --- interval estimates for rates. Timed results have 3 runs, too few for a confidence interval: their
+# medians are shown with the range of the runs instead (est). ---
 
 def wilson(k, n, z=Z95):
     """95% Wilson score interval for the proportion k/n."""
@@ -67,12 +56,9 @@ def secs(x):
 
 
 def est(xs, f=secs):
-    """Median, with its bootstrap interval in brackets unless all values round the same."""
-    m, ci = median(xs), median_ci(xs)
-    if ci is None:
-        return f"{f(m)} (n too small)"
-    lo, hi = (f(v) for v in ci)
-    return f(m) if lo == hi else f"{f(m)} [{lo}–{hi}]"
+    """Median, with the range of the runs (min to max) in brackets unless all values round the same."""
+    m, lo, hi = f(median(xs)), f(min(xs)), f(max(xs))
+    return m if lo == hi else f"{m} [{lo}–{hi}]"
 
 
 def pct(x):
@@ -241,8 +227,8 @@ def late_commit():
     idle = [r for r in rows if r["hold"] >= 5]
     out.append([f"Held {idle[0]['hold']:g} s, lookback {idle[0]['lookback']:g} s",
                 *rate(sum(map(lost, idle)), k * len(idle)), per_run(idle)])
-    blocks["late_commit_rates"] = table(["Lookback", "Changes missed of n", "Rate", "95% interval",
-                                         "Runs with any miss [95% interval]"], out)
+    blocks["late_commit_rates"] = table(["Lookback", "Changes missed of n", "Rate", "95% interval (Wilson; rule of three at 0)",
+                                         "Runs with any miss [same]"], out)
 
     blocks["late_commit_rows"] = table(
         ["Hold (s)", "Sync interval (s)", "No lookback", "1 × gap", "2 × gap"],
@@ -256,7 +242,7 @@ def late_commit():
         series[f"Hold {hold:g} s"] = (mults, [mean(v) for v in runs], [min(v) for v in runs], [max(v) for v in runs])
     figure("figures/late_commit_lookback.png", series,
            "Lookback window, as a multiple of the gap between stamp and commit",
-           f"Rows missed of {k} (mean; whiskers: range of 3 runs)",
+           f"Rows missed of {k}\n(mean; whiskers: range of 3 runs, min to max)",
            [(0, "none"), (0.5, "0.5 × gap"), (1, "1 × gap"), (2, "2 × gap")])
 
     print("Largest observed commit minus stamp (s), per nominal gap:",
@@ -291,8 +277,8 @@ def cost():
                 continue
             i = CHURNS.index(first)
             cell = f"{churn(CHURNS[i - 1])}–{churn(first)}" if i else f"≤ {churn(first)}"
-            mine, reload = median_ci(runs(n, s, first)), median_ci(runs(n, "full_reload", first))
-            row.append(cell + (" (tied)" if mine[0] <= reload[1] and reload[0] <= mine[1] else ""))
+            mine, reload = runs(n, s, first), runs(n, "full_reload", first)
+            row.append(cell + (" (tied)" if min(mine) <= max(reload) and min(reload) <= max(mine) else ""))
         out.append(row)
     blocks["crossover"] = table(["Rows", *list(NAMES.values())[1:]], out)
 
@@ -325,11 +311,10 @@ def cost():
 
     series = {}
     for s in ("full_reload", "hash_injective", "ts_clock", "cdc_default_aware", "cdc_full_aware"):
-        cis = [median_ci(runs(1_000_000, s, c)) for c in CHURNS]
-        series[NAMES[s]] = (CHURNS, [med[1_000_000, s, c] for c in CHURNS], [lo for lo, _ in cis],
-                            [hi for _, hi in cis])
+        series[NAMES[s]] = (CHURNS, [med[1_000_000, s, c] for c in CHURNS],
+                            [min(runs(1_000_000, s, c)) for c in CHURNS], [max(runs(1_000_000, s, c)) for c in CHURNS])
     figure("figures/cost_1m.png", series, "Share of rows changed since the last sync (log scale)",
-           "Median seconds per sync, 1,000,000 rows (log scale)", [(c, churn(c)) for c in CHURNS], log=True)
+           "Median seconds per sync, 1,000,000 rows\n(log scale; whiskers: range of 3 runs, min to max)", [(c, churn(c)) for c in CHURNS], log=True)
     return blocks
 
 

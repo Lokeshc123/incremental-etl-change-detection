@@ -2,16 +2,16 @@
 
 A systematic, reproducible characterization of how often four change-detection strategies (full reload, row hashing, timestamp detection and log-based CDC) silently miss or misapply changes on PostgreSQL 17.11, and what each fix costs.
 
-**Author:** Lokesh Chauhan · **Contact:** lokeshchauhan629@gmail.com · **Full write-up:** [REPORT.md](REPORT.md)
+**Author:** Lokesh Chauhan · **Contact:** lokeshchauhan629 [at] gmail [dot] com · **Full write-up:** [REPORT.md](REPORT.md)
 
 The failure mechanisms were already documented by practitioners. This study measures how often they cause silent errors and what each fix costs, on seeded synthetic data with every run kept.
 
 ## Key findings
 
 - **Late commits defeat timestamp detection, and a window of twice the stamp-to-commit gap closed the hole in every run (H1: supported).** Without a lookback, timestamp detection missed 11,375 of 14,400 changes in held-open transactions across a 24-setting grid (79.0%, 95% CI 78.3% to 79.7%). A window equal to the gap still missed 10 of 14,400 (in 2 of 72 runs). Twice the gap missed 0 of 14,400 (95% upper bound 0.021% per change, 4.2% per run). A transaction held open for 5 s beat a 2 s window in 3 of 3 runs. [Report §4.2](REPORT.md#42-late-commits-and-the-size-of-the-lookback-window-h1-rq3)
-- **Common hash encodings report "no change" for rows that changed; an injective one did not (H2: partly supported).** The naive `concat_ws` encoding missed 200 of 200 NULL shifts (95% CI 98.1% to 100%). The dbt-style sentinel encoding missed 76 of 156 delimiter shifts (48.7%, 95% CI 41.0% to 56.5%). The injective `row(...)::text` encoding left 0 of 3,556 changes wrong (95% upper bound 0.084%). Its CPU cost at 1M rows was 22.59 s against 21.53 s for the sentinel encoding (n = 3 each, intervals do not overlap), but 2.3 times the sentinel's at 10,000 rows, so "negligible cost" holds only for the larger tables. [Report §4.1](REPORT.md#41-which-conditions-break-which-strategy-rq1-h2-h4), [§4.3](REPORT.md#43-cost-against-table-size-and-churn-rq2-h3-and-the-cost-side-of-h2-and-h4)
-- **On our test VM at 1M rows, a full reload caught up with hashing and timestamp detection between 10% and 30% churn (H3: partly supported).** At 30% churn hashing took 108 to 122 s (medians of the three encodings) against 74 s [74–75] for a full reload. Timestamp detection was level with it (76 s [75–82]; n = 3 per cell). The crossover moved to lower churn as the table grew: 30% to 60% at 100,000 rows. Contrary to H3, hashing cost also grew with churn, from 11 s to 431 s. These are measured values for one machine and one table shape, not general constants. [Report §4.3](REPORT.md#43-cost-against-table-size-and-churn-rq2-h3-and-the-cost-side-of-h2-and-h4)
-- **Log-based CDC missed nothing; the naive applier corrupted unchanged large values (H4: supported as reworded, see below).** All four CDC variants missed 0 of 3,556 committed changes each (95% upper bound 0.084%). Under `REPLICA IDENTITY DEFAULT`, the naive applier wrote NULL over 193 of 200 updates that left the TOASTed column unchanged (96.5%, 95% CI 93.0% to 98.3%). `REPLICA IDENTITY FULL` makes the value available, at 3,680 bytes of WAL per update against 347 to 535 under `DEFAULT` (medians, n = 36 runs each). [Report §4.1](REPORT.md#41-which-conditions-break-which-strategy-rq1-h2-h4), [§4.4](REPORT.md#44-cdc-cost-in-strategy-level-units-h4)
+- **Common hash encodings report "no change" for rows that changed; an injective one did not (H2: partly supported).** The naive `concat_ws` encoding missed 200 of 200 NULL shifts (95% CI 98.1% to 100%). The dbt-style sentinel encoding missed 76 of 156 delimiter shifts (48.7%, 95% CI 41.0% to 56.5%). The injective `row(...)::text` encoding left 0 of 3,556 changes wrong (95% upper bound 0.084%). Its CPU cost at 1M rows was 22.59 s against 21.53 s for the sentinel encoding (median of 3 runs each; the ranges of the runs do not overlap), but 2.3 times the sentinel's at 10,000 rows, so "negligible cost" holds only for the larger tables. [Report §4.1](REPORT.md#41-which-conditions-break-which-strategy-rq1-h2-h4), [§4.3](REPORT.md#43-cost-against-table-size-and-churn-rq2-h3-and-the-cost-side-of-h2-and-h4)
+- **On our test VM at 1M rows, a full reload caught up with hashing and timestamp detection between 10% and 30% churn (H3: partly supported).** At 30% churn hashing took 108 to 122 s (medians of the three encodings) against 74 s for a full reload (range of 3 runs: 74 to 75 s). Timestamp detection was level with it (76 s, range 75 to 82 s). The crossover moved to lower churn as the table grew: 30% to 60% at 100,000 rows. Contrary to H3, hashing cost also grew with churn, from 11 s to 431 s. These are measured values for one machine and one table shape, not general constants. [Report §4.3](REPORT.md#43-cost-against-table-size-and-churn-rq2-h3-and-the-cost-side-of-h2-and-h4)
+- **Log-based CDC missed nothing; the naive applier corrupted unchanged large values (H4: partly supported).** All four CDC variants missed 0 of 3,556 committed changes each (95% upper bound 0.084%). Under `REPLICA IDENTITY DEFAULT`, the naive applier wrote NULL over 193 of 200 updates that left the TOASTed column unchanged (96.5%, 95% CI 93.0% to 98.3%). `REPLICA IDENTITY FULL` cost 3,680 bytes of WAL per update against 347 to 535 under `DEFAULT` (medians, n = 36 runs each). H4 is only partly supported because `FULL` did not remove the failure by itself: `pgoutput` still marks the unchanged column in the new-row image, and the value is only in the old-row image, so only a consumer that reads it there is safe. [Report §4.1](REPORT.md#41-which-conditions-break-which-strategy-rq1-h2-h4), [§4.4](REPORT.md#44-cdc-cost-in-strategy-level-units-h4)
 
 Rows left wrong (missed or misapplied) after the final sync, per change applied (one seeded run per cell; [Report Table 1b](REPORT.md#41-which-conditions-break-which-strategy-rq1-h2-h4) has 95% intervals). A 0% cell with n = 200 has a 95% upper bound of 1.5%.
 
@@ -31,7 +31,7 @@ Rows left wrong (missed or misapplied) after the final sync, per change applied 
 
 ![Median seconds per sync against churn at 1,000,000 rows, for five strategies](figures/cost_1m.png)
 
-*Median seconds per sync at 1,000,000 rows, 3 runs per point; whiskers show the range. Full reload is flat; every other strategy except default-identity CDC crosses it between 10% and 30% churn. CDC times come from a row-by-row Python applier and are upper bounds for the strategy ([Report §4.4](REPORT.md#44-cdc-cost-in-strategy-level-units-h4)).*
+*Median seconds per sync at 1,000,000 rows, 3 runs per point; whiskers show the range of the 3 runs (min to max). Full reload is flat; every other strategy except default-identity CDC crosses it between 10% and 30% churn. CDC times come from a row-by-row Python applier and are upper bounds for the strategy ([Report §4.4](REPORT.md#44-cdc-cost-in-strategy-level-units-h4)).*
 
 ## Reproduce
 
@@ -41,8 +41,8 @@ docker compose run --rm --build runner
 
 This one command builds the runner image, starts PostgreSQL 17.11 (pinned by digest) with `wal_level=logical` and `track_commit_timestamp=on`, and runs all three experiments at full size. Each run writes to a new `results/raw/<UTC timestamp>_<experiment>/` folder with `config.json` (seed, parameters, versions, server settings) and `results.jsonl`. A run never writes into an existing folder.
 
-- **Hardware for the reported runs:** one Azure `Standard_D4s_v5` VM (4 vCPUs, 16 GB RAM) with a Premium SSD at the P30 tier ([Report §3.5](REPORT.md#35-environment)).
-- **Expected runtime:** several hours. The total wall time was not recorded. The `cost` experiment alone spent 17,748 s (4.9 h) in timed syncs and workloads, not counting table loads. The 1M-row grid needs a disk with sustained write throughput; a burst-limited disk slowed it badly (see the threats to validity on disk throttling).
+- **Hardware for the reported runs:** one Azure `Standard_D4s_v5` VM (4 vCPUs, 16 GB RAM) with a Premium SSD at the P30 tier, recorded manually in [results/ENVIRONMENT.md](results/ENVIRONMENT.md).
+- **Total runtime:** not recorded. The 1M-row grid needs a disk with sustained write throughput; a burst-limited disk slowed it badly (see the threats to validity on disk throttling).
 
 Regenerate the report's tables, the README table and the figures from the committed raw results, without running any experiment:
 
@@ -81,6 +81,8 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
 - `etl/`: generator (`gen.py`), strategies (`strategies.py`, `cdc.py`), correctness comparison (`compare.py`), experiment runner (`run.py`), tables and figures (`report.py`).
 - `tests/`: unit and integration tests (integration tests need PostgreSQL).
 - `results/raw/`: raw results, one folder per run, never overwritten.
+- `results/incomplete/20261002T174717Z_cost/`: a stopped run, kept only as evidence for the disk-throttling threat.
+- `results/ENVIRONMENT.md`: the VM hardware, recorded manually.
 - `figures/`: PNG figures generated by `etl/report.py`.
 - `notes/literature.md`: reading notes on related work.
 - `docker-compose.yml`, `Dockerfile`, `requirements.txt`: pinned environment.
@@ -108,8 +110,6 @@ Conditions in `matrix`: `baseline`, `hard_delete`, `soft_delete`, `unchanged_toa
 
 ## Research questions and hypotheses (written before the experiments were run)
 
-The text below is kept word for word. One exception to the heading: the last sentence of H4 was reworded after the measurements. It originally read: "`REPLICA IDENTITY FULL` removes this failure at a measurable cost in WAL volume." With `pgoutput`, the new-row image still marks an untouched TOASTed column as unchanged under `FULL`; the value is only in the old-row image. `etl/cdc.py` fills it from there at decode time, which is why the naive applier is correct under `FULL` in these runs. An applier that reads only the new-row image was not tested.
-
 ### Research questions
 
 **RQ1:** Under which source conditions (long-running concurrent transactions, same-timestamp updates, clock skew, soft deletes, NULL-valued and delimiter-bearing columns, large TOASTed columns) do timestamp detection, row hashing and log-based CDC silently miss or misapply changes, and how often?
@@ -129,7 +129,7 @@ An injective encoding (e.g. `row(...)::text` or length-prefixed fields) removes 
 
 **H3 (cost crossover):** Hashing reads the whole table every run, so its cost scales with table size, not churn. Its only saving over a full reload is in writes. Above a measurable churn rate, a full reload is as cheap or cheaper. Timestamp and CDC costs scale with churn.
 
-**H4 (CDC):** Log-based CDC misses no committed insert, update or delete under any tested condition. Under `REPLICA IDENTITY DEFAULT`, updates that leave a TOASTed column unchanged arrive without that column's value, so an applier that treats events as full rows writes wrong values. `REPLICA IDENTITY FULL` makes the value available in the old-row image, so a consumer that reads it avoids the failure, at a measurable cost in WAL volume.
+**H4 (CDC):** Log-based CDC misses no committed insert, update or delete under any tested condition. Under `REPLICA IDENTITY DEFAULT`, updates that leave a TOASTed column unchanged arrive without that column's value, so an applier that treats events as full rows writes wrong values. `REPLICA IDENTITY FULL` removes this failure at a measurable cost in WAL volume.
 
 **Exploratory (no hypothesis):** same-timestamp updates, clock skew, out-of-order writes, soft deletes.
 

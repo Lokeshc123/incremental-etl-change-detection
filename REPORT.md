@@ -16,7 +16,7 @@ This report is a measurement study. We're not trying to propose a new technique.
 2. How does each strategy's cost scale with table size and churn, and where does incremental loading stop beating a full reload? (RQ2)
 3. For timestamp detection, how large a lookback window eliminates missed changes, and what does it cost? (RQ3)
 
-We started from four hypotheses. H1 says a timestamp-based pipeline misses a change whenever its watermark passes the row's stamp before the row commits, that `now()` makes this worse than `clock_timestamp()`, and that a lookback window only works up to the longest transaction. H2 says hash encodings that aren't injective produce false "no change" results. H3 says hashing costs scale with table size, not churn, so above some churn a full reload is no more expensive. H4 says log-based CDC misses nothing, but under `REPLICA IDENTITY DEFAULT` an applier that treats every event as a complete row writes wrong values for untouched large columns; `REPLICA IDENTITY FULL` makes the value available in the old-row image, so a consumer that reads it avoids the failure, at a measurable cost in WAL. The full wording is in `README.md`.
+We started from four hypotheses. H1 says a timestamp-based pipeline misses a change whenever its watermark passes the row's stamp before the row commits, that `now()` makes this worse than `clock_timestamp()`, and that a lookback window only works up to the longest transaction. H2 says hash encodings that aren't injective produce false "no change" results. H3 says hashing costs scale with table size, not churn, so above some churn a full reload is no more expensive. H4 says log-based CDC misses nothing, but under `REPLICA IDENTITY DEFAULT` an applier that treats every event as a complete row writes wrong values for untouched large columns; `REPLICA IDENTITY FULL` removes this failure at a measurable cost in WAL. The full wording is in `README.md`.
 
 ## 2. Background and related work
 
@@ -63,13 +63,13 @@ The `matrix` conditions are: a baseline mix of inserts, updates and soft deletes
 
 ### 3.5 Environment
 
-The reported runs used Docker Compose with pinned images on a single Azure `Standard_D4s_v5` virtual machine (4 vCPUs on an Intel Xeon Platinum 8370C, 16 GB RAM, Ubuntu 24.04, Docker 29.1.3) with a 64 GiB Premium SSD at the P30 performance tier. The client side used Python 3.11.9 and psycopg 3.3.6. The raw results are in `results/raw/20261002T170614Z_matrix`, `results/raw/20261002T195551Z_late_commit` and `results/raw/20261002T203510Z_cost`, and `python -m etl.report` regenerates every table and figure in this report from them.
+The reported runs used Docker Compose with pinned images on a single Azure `Standard_D4s_v5` virtual machine (4 vCPUs on an Intel Xeon Platinum 8370C, 16 GB RAM, Ubuntu 24.04, Docker 29.1.3) with a 64 GiB Premium SSD at the P30 performance tier. These hardware details were recorded manually (`results/ENVIRONMENT.md`); each run's `config.json` captures only the software versions, server settings and kernel. The client side used Python 3.11.9 and psycopg 3.3.6. The raw results are in `results/raw/20261002T170614Z_matrix`, `results/raw/20261002T195551Z_late_commit` and `results/raw/20261002T203510Z_cost`, and `python -m etl.report` regenerates every table and figure in this report from them.
 
 ### 3.6 Repetitions and uncertainty
 
 The `matrix` experiment ran once per cell (121 cells). It is sequential and seeded, so its counts are fixed by the seed rather than sampled; repeating it gives the same numbers. The `late_commit` experiment ran 3 times per setting (97 settings, 291 runs) and the `cost` experiment 3 times per configuration (126 configurations, 378 timed syncs). No timed configuration has fewer than 3 runs.
 
-Each median runtime or cost carries a 95% percentile-bootstrap interval (10,000 resamples, fixed seed). With 3 runs this interval is simply the smallest and largest of the three values, because a resampled median of three values can only be one of them. Such an interval covers the true median only about 75% of the time (the chance that 3 draws do not all fall on one side of it), so it should be read as the observed spread, not as a guarantee. Miss and misapply rates carry 95% Wilson score intervals. When no failure was observed, the 95% upper bound is the rule of three, 3/n.
+Each median runtime or cost is shown with the range of its runs (min to max). Three runs are too few for a meaningful confidence interval: a range of 3 runs contains the true median only about 75% of the time, so we report it as the observed spread and do not call it a confidence interval. Miss and misapply rates carry 95% Wilson score intervals. When no failure was observed, the 95% upper bound is the rule of three, 3/n.
 
 Here n counts change operations: the changes a condition applied to the source (the `changes` field of each result). The comparison counts rows left wrong at the end, and a row changed twice counts once, so the number of rows that could have been wrong is at most n. Two caveats follow. First, the bounds treat changes as independent trials, which they are not: in `late_commit` changes commit in transactions of 5 and share one watermark, so the per-change intervals are too narrow, and Table 2b also gives the per-run view. Second, in `matrix` the outcome of a cell is decided by its mechanism, so an interval there says how precisely the rate is pinned down by n, not how much it would vary between runs.
 
@@ -198,7 +198,7 @@ No CDC variant ever missed a committed insert, update or delete under any condit
 **Table 2b.** Table 2 pooled over its 24 settings, per lookback column.
 
 <!-- generated:late_commit_rates -->
-| Lookback | Changes missed of n | Rate | 95% interval | Runs with any miss [95% interval] |
+| Lookback | Changes missed of n | Rate | 95% interval (Wilson; rule of three at 0) | Runs with any miss [same] |
 | --- | --- | --- | --- | --- |
 | No lookback | 11,375 of 14,400 | 79.0% | 78.3%–79.7% | 72 of 72 [94.9%–100%] |
 | 0.5 × gap | 9,611 of 14,400 | 66.7% | 66.0%–67.5% | 72 of 72 [94.9%–100%] |
@@ -234,9 +234,9 @@ All 21 correctness checks at the end of the cost runs were clean, so the timings
 
 ![Median seconds per sync against churn at one million rows](figures/cost_1m.png)
 
-*Figure 2. One million rows, median of 3 runs, with both axes on a log scale. Whiskers show the 95% bootstrap interval, which with 3 runs is their range. The long whiskers for CDC at 0.1% churn are the first sync after setup (see the end of this section). Hashing is shown with the injective encoding; from 30% churn upwards the other two encodings are within 15% of it (Table 4).*
+*Figure 2. One million rows, median of 3 runs, with both axes on a log scale. Whiskers show the range of the 3 runs (min to max). The long whiskers for CDC at 0.1% churn are the first sync after setup (see the end of this section). Hashing is shown with the injective encoding; from 30% churn upwards the other two encodings are within 15% of it (Table 4).*
 
-**Table 4.** Median seconds per sync at 1,000,000 rows [95% bootstrap interval], n = 3 per cell. The interval is left out where all three runs round to the same value. Tables A1 and A2 in the appendix give the same for 10,000 and 100,000 rows.
+**Table 4.** Median seconds per sync at 1,000,000 rows [range of 3 runs, min to max]. The range is left out where all three runs round to the same value. Tables A1 and A2 in the appendix give the same for 10,000 and 100,000 rows.
 
 <!-- generated:cost_1000000 -->
 | Churn | Full reload | Hash, naive | Hash, sentinel | Hash, injective | Timestamp | CDC, default | CDC, full |
@@ -255,9 +255,9 @@ These crossover points are measured values for this VM, this disk, this table sh
 
 H3 predicted that above the crossover a full reload would be "as cheap or cheaper." The real difference was bigger than that. At 100% churn, hashing took 431–446 s against 76 s for the full reload, 5.7 to 5.9 times as long. Upserting changed rows one at a time is way more expensive per row than bulk-loading into a freshly truncated table.
 
-Timestamp detection and CDC both follow churn, not table size. Timestamp detection went from 0.11 s to 431 s over the churn range. At 30% churn it was level with the full reload: 76 s against 74 s, with overlapping intervals (75–82 s and 74–75 s), so these runs cannot tell the two apart. At 60% it was clearly slower. CDC with the default replica identity stayed cheaper than a full reload at every churn level, taking 37 s at 100%. Some of that edge comes from how the TOAST-aware applier works: it never rewrites the untouched wide column, while hashing and timestamp detection rewrite whole rows. CDC with `REPLICA IDENTITY FULL` was the slowest strategy at high churn, at 632 s for 100%. Both CDC times come from a row-by-row Python applier, so they depend on the implementation; Section 4.4 gives CDC cost in units that do not.
+Timestamp detection and CDC both follow churn, not table size. Timestamp detection went from 0.11 s to 431 s over the churn range. At 30% churn it was level with the full reload: 76 s against 74 s, with overlapping ranges (75–82 s and 74–75 s over 3 runs each), so these runs cannot tell the two apart. At 60% it was clearly slower. CDC with the default replica identity stayed cheaper than a full reload at every churn level, taking 37 s at 100%. Some of that edge comes from how the TOAST-aware applier works: it never rewrites the untouched wide column, while hashing and timestamp detection rewrite whole rows. CDC with `REPLICA IDENTITY FULL` was the slowest strategy at high churn, at 632 s for 100%. Both CDC times come from a row-by-row Python applier, so they depend on the implementation; Section 4.4 gives CDC cost in units that do not.
 
-**Table 5.** The churn interval in which each strategy's median first reaches the full reload's median. "Never" means it stayed cheaper up to 100% churn. "(Tied)" means that at the upper churn of the interval the two 95% intervals overlap, so the runs do not show which is faster there.
+**Table 5.** The churn interval in which each strategy's median first reaches the full reload's median. "Never" means it stayed cheaper up to 100% churn. "(Tied)" means that at the upper churn of the interval the ranges of the 3 runs overlap, so the runs do not show which is faster there.
 
 <!-- generated:crossover -->
 | Rows | Hash, naive | Hash, sentinel | Hash, injective | Timestamp | CDC, default | CDC, full |
@@ -269,7 +269,7 @@ Timestamp detection and CDC both follow churn, not table size. Timestamp detecti
 
 At 10,000 rows every sync finishes in under 1.5 s and the differences are basically run-to-run noise. The 1%–10% entry for the injective hash at that size rests on 0.47 s vs. 0.46 s and shouldn't be taken as a real crossover.
 
-**Table 6.** Server CPU seconds per sync at 0.1% churn, which is almost entirely the cost of hashing the table. Median [95% bootstrap interval], n = 3 per cell.
+**Table 6.** Server CPU seconds per sync at 0.1% churn, which is almost entirely the cost of hashing the table. Median [range of 3 runs, min to max].
 
 <!-- generated:hash_cpu -->
 | Rows | Hash, naive | Hash, sentinel | Hash, injective |
@@ -279,23 +279,23 @@ At 10,000 rows every sync finishes in under 1.5 s and the differences are basica
 | 1,000,000 | 10.48 [10.45–10.52] | 21.53 [21.40–21.66] | 22.59 [22.56–22.64] |
 <!-- /generated -->
 
-H2 also said the injective encoding comes at negligible cost. That holds against the sentinel encoding at the larger sizes: at a million rows the injective version used 22.59 CPU seconds against 21.53, about 5% more, and the intervals do not overlap. At 100,000 rows the gap was about 8% (2.22 against 2.05). At 10,000 rows the injective encoding used 2.3 times the CPU of the sentinel one (0.41 against 0.18 s), although both took under half a second. It's not true against the naive encoding, which used 10.48 seconds at a million rows, less than half. But since the naive one is the encoding that drops NULLs, the comparison that matters is with the sentinel one. On wall-clock time the picture is noisier: at 10% churn the injective median was 66 s against 45 s for the sentinel encoding, but the injective runs ranged from 40 to 67 s, so that difference is not established.
+H2 also said the injective encoding comes at negligible cost. That holds against the sentinel encoding at the larger sizes: at a million rows the injective version used 22.59 CPU seconds against 21.53, about 5% more, and the ranges of the 3 runs do not overlap. At 100,000 rows the gap was about 8% (2.22 against 2.05). At 10,000 rows the injective encoding used 2.3 times the CPU of the sentinel one (0.41 against 0.18 s), although both took under half a second. It's not true against the naive encoding, which used 10.48 seconds at a million rows, less than half. But since the naive one is the encoding that drops NULLs, the comparison that matters is with the sentinel one. On wall-clock time the picture is noisier: at 10% churn the injective median was 66 s against 45 s for the sentinel encoding, but the injective runs ranged from 40 to 67 s, so that difference is not established.
 
-**Table 7.** WAL written by the source's update workload per updated row (median over runs with churn of 10% or more). The source table was at `REPLICA IDENTITY FULL` only for the runs testing the full-identity CDC variant. Median [95% bootstrap interval]; n is the number of runs (3 sizes × 4 churn levels × 3 runs).
+**Table 7.** WAL written by the source's update workload per updated row (median over runs with churn of 10% or more). The source table was at `REPLICA IDENTITY FULL` only for the runs testing the full-identity CDC variant. Median [range of the runs, min to max]; n is the number of runs (3 sizes × 4 churn levels × 3 runs).
 
 <!-- generated:wal -->
 | Strategy running | Replica identity | n | WAL bytes per update |
 | --- | --- | --- | --- |
-| Full reload | `DEFAULT` | 36 | 488 [366–622] |
-| Hash, naive | `DEFAULT` | 36 | 417 [335–697] |
-| Hash, sentinel | `DEFAULT` | 36 | 535 [355–708] |
-| Hash, injective | `DEFAULT` | 36 | 533 [352–676] |
-| Timestamp | `DEFAULT` | 36 | 424 [338–596] |
-| CDC, default | `DEFAULT` | 36 | 347 [334–369] |
-| CDC, full | `FULL` | 36 | 3,680 [3,446–4,412] |
+| Full reload | `DEFAULT` | 36 | 488 [323–1,472] |
+| Hash, naive | `DEFAULT` | 36 | 417 [323–1,425] |
+| Hash, sentinel | `DEFAULT` | 36 | 535 [323–1,502] |
+| Hash, injective | `DEFAULT` | 36 | 533 [323–1,448] |
+| Timestamp | `DEFAULT` | 36 | 424 [323–1,478] |
+| CDC, default | `DEFAULT` | 36 | 347 [327–768] |
+| CDC, full | `FULL` | 36 | 3,680 [3,390–5,976] |
 <!-- /generated -->
 
-You can see H4's WAL cost plainly. Each update wrote a median of 3,680 bytes under `FULL` against medians of 347–535 under `DEFAULT`, roughly 7 to 10.6 times as much, and the intervals are far apart (3,446 or more against 708 or less), because the whole old row, wide column and all, goes into the log.
+You can see H4's WAL cost plainly. Each update wrote a median of 3,680 bytes under `FULL` against medians of 347–535 under `DEFAULT`, roughly 7 to 10.6 times as much, and the ranges do not overlap (3,390 or more against 1,502 or less), because the whole old row, wide column and all, goes into the log.
 
 One more thing worth mentioning. The first CDC sync after setup was slow at a million rows, taking 34–37 s instead of well under a second, because the replication slot had to read through the WAL from the initial snapshot copy. It only hits the first repeat at 0.1% churn and doesn't shift the medians in Table 4.
 
@@ -303,7 +303,7 @@ One more thing worth mentioning. The first CDC sync after setup was slow at a mi
 
 The CDC applier in this study sends one statement per event from Python, while every other strategy is one set-based SQL statement. Its wall-clock time therefore measures this implementation as much as the strategy, and it should be read as an upper bound on what a set-based applier would need for the same events. We did not build or measure a set-based applier. Table 8 reports CDC cost in units that do not depend on the applier: rows applied, WAL produced by the source updates (the volume the replication slot has to decode), WAL written by the sync itself, and server and client CPU time. Decoding and applying both run in the same server process, so the raw data cannot split server CPU between them.
 
-**Table 8.** CDC at 1,000,000 rows, median of 3 runs [95% bootstrap interval]. The interval is left out where all three runs round to the same value.
+**Table 8.** CDC at 1,000,000 rows, median of 3 runs [range of 3 runs, min to max]. The range is left out where all three runs round to the same value.
 
 <!-- generated:cdc_cost -->
 | Variant | Churn | Rows applied | WAL from source updates (MB) | WAL written by the sync (MB) | Server CPU (s) | Client CPU (s) | Wall time (s), implementation-dependent |
@@ -342,7 +342,7 @@ The split between missed and misapplied rows is inferred from the data, not dire
 
 We count rows, not events. A row changed several times and never copied counts once, so our rates understate how many change events were lost when the same rows change repeatedly. We also only compare the final state after the last sync. A row that was stale for a while and correct at the end doesn't count, so the study says nothing about how far behind a target can fall.
 
-The seed fixes the data and the order of changes but not the timing. In the concurrent experiment, thread scheduling, sleep granularity and commit latency vary between runs and machines, which is why each setting was repeated three times and ranges are reported. Three runs is few. The bootstrap intervals on the cost medians are just the observed ranges, with about 75% coverage, and one slow run can widen them a lot, as at 100,000 rows and 30% churn, where the three full reloads took 4.99, 8.02 and 8.77 s. Small timing differences, especially at 10,000 and 100,000 rows, should not be read as real. The late-commit results also depend on the surrounding traffic. The watermark only moves past an open transaction when another transaction with a later stamp commits first; we supplied that traffic with a session committing every 10 ms. With no other traffic, the same open transactions would not have caused any misses.
+The seed fixes the data and the order of changes but not the timing. In the concurrent experiment, thread scheduling, sleep granularity and commit latency vary between runs and machines, which is why each setting was repeated three times and ranges are reported. Three runs is few. The cost medians come with ranges, not confidence intervals, and one slow run can widen them a lot, as at 100,000 rows and 30% churn, where the three full reloads took 4.99, 8.02 and 8.77 s. Small timing differences, especially at 10,000 and 100,000 rows, should not be read as real. The late-commit results also depend on the surrounding traffic. The watermark only moves past an open transaction when another transaction with a later stamp commits first; we supplied that traffic with a session committing every 10 ms. With no other traffic, the same open transactions would not have caused any misses.
 
 We tested one watermark design, the newest stamp seen with a strict `>` comparison. A watermark taken from the time of extraction, or a `>=` comparison, would behave differently, especially with identical stamps. Clock skew and reordering were simulated by offsetting the stamp expression inside one database, not by running real machines with drifting clocks.
 
@@ -354,7 +354,7 @@ Source and target share one PostgreSQL instance, so they compete for the same bu
 
 The data is synthetic: one table shape, uniformly random updates and one wide, incompressible column. Skewed access patterns, wider tables, many related tables and compressible values are not covered. The NULL-shift and delimiter-shift updates were constructed on purpose, so the results describe what each encoding does when such an update happens, not how often such updates happen in real systems.
 
-We used one database engine and version, PostgreSQL 17.11, with default settings. That includes a 1 GB `max_wal_size`, which makes checkpoints frequent in the heaviest cost runs and adds full-page images to the WAL. Everything ran on a single cloud VM that shares physical hardware with other tenants, with tables topping out at a million rows, so absolute costs and crossover points will differ on other setups. Disk performance turned out to matter quite a bit. A first attempt at the cost experiment on the disk's original P6 tier ran out of burst capacity, and the same measurement slowed from 390 s to 714 s at equal CPU time. We stopped that attempt, kept it outside the reported results and reran at the P30 tier, where repeated measurements agreed closely. The `matrix` run used the P6 tier, but it reports only counts, which aren't affected by disk speed. We also used a single hash function (`md5`) and a single decoding plugin (`pgoutput`); other plugins present unchanged TOAST columns differently.
+We used one database engine and version, PostgreSQL 17.11, with default settings. That includes a 1 GB `max_wal_size`, which makes checkpoints frequent in the heaviest cost runs and adds full-page images to the WAL. Everything ran on a single cloud VM that shares physical hardware with other tenants, with tables topping out at a million rows, so absolute costs and crossover points will differ on other setups. Disk performance turned out to matter quite a bit. A first attempt at the cost experiment on the disk's original P6 tier ran out of burst capacity, and the same measurement slowed from 390 s to 714 s at equal CPU time. We stopped that attempt, kept it outside the reported results (it is in `results/incomplete/20261002T174717Z_cost`) and reran at the P30 tier, where repeated measurements agreed closely. The `matrix` run used the P6 tier, but it reports only counts, which aren't affected by disk speed. We also used a single hash function (`md5`) and a single decoding plugin (`pgoutput`); other plugins present unchanged TOAST columns differently.
 
 ### Reproducibility
 
@@ -369,7 +369,7 @@ The hypotheses fared as follows.
 - **H1 (late commit): supported.** Misses rose with the stamp-to-commit gap and with sync frequency, `now()` widened the gap, a window of twice the gap missed nothing, and no window helped against a transaction held open longer than it.
 - **H2 (non-injective encodings): partly supported.** Both non-injective encodings gave false "no change" results and the injective one gave none. Its cost was close to the sentinel encoding's at 100,000 rows and above (5% to 8% more CPU), but not negligible next to the naive encoding or at 10,000 rows.
 - **H3 (cost crossover): partly supported.** A crossover exists, and timestamp and CDC costs followed churn. But hashing cost did not scale with table size alone: at a million rows it rose from 11 s to 431 s as churn grew, because rewriting changed rows dominated.
-- **H4 (CDC): supported as worded in `README.md`.** CDC missed no committed change, the naive applier wrote wrong values under `DEFAULT`, and `FULL` cost 7 to 10.6 times the WAL per update. The last sentence of H4 was reworded after measurement. Its original form, "`REPLICA IDENTITY FULL` removes this failure", is only partly supported: with `pgoutput` the new-row image still marks the column as unchanged, and only a consumer that reads the old-row image avoids the failure.
+- **H4 (CDC): partly supported.** Two parts held: CDC missed no committed change, and the naive applier wrote wrong values under `DEFAULT`. The last part held only in part: with `pgoutput`, `FULL` still marks an untouched TOASTed column as unchanged in the new-row image, so it removes the failure only for a consumer that reads the value from the old-row image, at 7 to 10.6 times the WAL per update.
 
 ## 8. Future work
 
@@ -379,7 +379,7 @@ Each direction below starts from a limitation of this study and could grow into 
 
 **Trace-driven workloads.** This study measures miss rates conditional on a mechanism being present. It does not say how often real systems produce long transactions, identical stamps or NULL shifts. Combining the conditional rates measured here with transaction-length and update distributions from real traces would estimate the expected loss of each strategy in practice.
 
-**Scale and hardware.** The crossovers were measured at up to a million rows on one VM. A cost model that predicts the crossover from table width, churn, and I/O and CPU capacity could be tested against larger tables and other machines. The harness already records rows read and written, WAL volume and CPU time per sync, which are the inputs such a model would need.
+**Scale and hardware.** The crossovers were measured at up to a million rows on one VM. A cost model that predicts the crossover from table width, churn, and I/O and CPU capacity could be tested against larger tables and other machines. The harness already records rows read and written, WAL volume and CPU time per sync, which are the inputs such a model would need. A set-based CDC applier, loading decoded events into a staging table and merging them in one statement, would make CDC runtimes directly comparable with the other strategies.
 
 **An exact watermark for late commits.** A watermark taken from `pg_snapshot_xmin(pg_current_snapshot())` should never pass an uncommitted row, which would turn missed changes into delayed ones. This study planned but did not build it. The `late_commit` experiment could compare it with lookback windows directly, including the idle-transaction case, where the cost would show up as staleness instead of loss.
 
@@ -389,7 +389,7 @@ Each direction below starts from a limitation of this study and could grow into 
 
 ## Appendix: cost at the smaller table sizes
 
-**Table A1.** Median seconds per sync at 10,000 rows [95% bootstrap interval], n = 3 per cell.
+**Table A1.** Median seconds per sync at 10,000 rows [range of 3 runs, min to max].
 
 <!-- generated:cost_10000 -->
 | Churn | Full reload | Hash, naive | Hash, sentinel | Hash, injective | Timestamp | CDC, default | CDC, full |
@@ -402,7 +402,7 @@ Each direction below starts from a limitation of this study and could grow into 
 | 100% | 0.48 [0.47–0.48] | 0.76 [0.74–1.59] | 0.74 [0.74–0.76] | 1.03 [1.03–1.44] | 0.57 [0.56–0.58] | 0.44 [0.44–0.46] | 1.30 [1.26–1.37] |
 <!-- /generated -->
 
-**Table A2.** Median seconds per sync at 100,000 rows [95% bootstrap interval], n = 3 per cell.
+**Table A2.** Median seconds per sync at 100,000 rows [range of 3 runs, min to max].
 
 <!-- generated:cost_100000 -->
 | Churn | Full reload | Hash, naive | Hash, sentinel | Hash, injective | Timestamp | CDC, default | CDC, full |
