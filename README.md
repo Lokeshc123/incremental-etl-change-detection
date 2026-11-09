@@ -95,5 +95,5 @@ An injective encoding (e.g. `row(...)::text` or length-prefixed fields) removes 
 
 ## Not claims of this project
 
-- "Timestamp detection misses hard deletes" is already covered by prior work. It is measured here but not presented as a finding.
+- "Timestamp detection misses hard deletes" is already known from prior work. We measure it but don't present it as a finding.
 - Consistent snapshot + log interleaving (DBLog) is related work only, not an experiment.
