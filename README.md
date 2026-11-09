@@ -42,7 +42,7 @@ docker compose run --rm --build runner
 This one command builds the runner image, starts PostgreSQL 17.11 (pinned by digest) with `wal_level=logical` and `track_commit_timestamp=on`, and runs all three experiments at full size. Each run writes to a new `results/raw/<UTC timestamp>_<experiment>/` folder with `config.json` (seed, parameters, versions, server settings) and `results.jsonl`. A run never writes into an existing folder.
 
 - **Hardware for the reported runs:** one Azure `Standard_D4s_v5` VM (4 vCPUs, 16 GB RAM) with a Premium SSD at the P30 tier ([Report §3.5](REPORT.md#35-environment)).
-- **Expected runtime:** several hours. The total wall time was not recorded. The `cost` experiment alone spent 17,748 s (4.9 h) in timed syncs and workloads, not counting table loads. The 1M-row grid needs a disk that sustains well over 50 MB/s of writes; see the threats to validity on disk throttling.
+- **Expected runtime:** several hours. The total wall time was not recorded. The `cost` experiment alone spent 17,748 s (4.9 h) in timed syncs and workloads, not counting table loads. The 1M-row grid needs a disk with sustained write throughput; a burst-limited disk slowed it badly (see the threats to validity on disk throttling).
 
 Regenerate the report's tables, the README table and the figures from the committed raw results, without running any experiment:
 
