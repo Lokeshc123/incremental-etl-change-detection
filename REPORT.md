@@ -324,9 +324,43 @@ The CDC applier in this study sends one statement per event from Python, while e
 
 At 100% churn the default-identity variant applied 1,000,000 rows from 560 MB of source WAL, using 29 s of server CPU and 28 s of client CPU. The client CPU, spent decoding messages and building one statement per event in Python, was about as large as the server's, which is the overhead a set-based applier would avoid. Under `REPLICA IDENTITY FULL` the source updates produced 5,311 MB of WAL, about 9.5 times as much, because every update logs the whole old row. The sync then wrote 14,063 MB of WAL against 659 MB under `DEFAULT`. The reason is the applier, not the capture: under `FULL` the decoder fills the unchanged wide column from the old-row image, so the applier rewrites it, while under `DEFAULT` the TOAST-aware applier leaves it alone. Most of the gap between the two CDC variants in Table 4 therefore comes from what the applier writes.
 
+### 4.5 A model of the exposure window (H1, RQ3), added December 2026
+
+Sections 4.2 and 6 note that the late-commit counts depend on the sync interval and on surrounding traffic, so a reader can fairly ask whether a number like 79.0% says anything beyond this generator. This section replaces those counts with a mechanism that predicts them.
+
+A sync reads the source at its snapshot time and moves the watermark to the newest committed stamp, which, with steady background commits, is close to the snapshot time itself. A row stamped at *t* that commits at *t + g* is therefore lost if and only if some sync takes its snapshot inside (*t + L*, *t + g*), where *L* is the lookback. With syncs every *T* seconds at a phase unrelated to the writers, the chance of that is
+
+> P(miss) = clamp((g − L) / T, 0, 1).
+
+Nothing in it is fitted: *g* is each row's measured commit-minus-stamp gap, *T* the measured time from one sync's start to the next, and *L* the setting. The model was written down after the October runs and tested on a new sweep built so that most settings fall strictly between 0% and 100%, where it can be wrong: holds of 0.02 to 0.4 s, sync intervals of 0.1 to 1 s, no lookback or half the hold, 5 runs per setting with the sync loop started at a seeded random phase (`miss_model`, 200 runs). It predicted all 40 settings, 33 of them strictly between 0% and 100%, with a mean absolute error of 1.7 percentage points (largest 6.3), correlation 0.999, and every prediction inside the measured range of its 5 runs (±2.5 points). It ran high by 1.7 points on average. A correction suggested by that bias, made after seeing it, subtracts half the heartbeat interval from the window, because the watermark is the newest *committed* stamp and trails the snapshot by that much on average; it brings the mean error to 0.9 points. On the 97 October settings, with the nominal gap in place of measured ones, the base model's mean error was 0.9 points (3.6 on the 22 settings strictly between 0% and 100%).
+
+The model makes the October numbers derivable: 79.0% is what (gap / period) gives for that grid, and "twice the gap missed nothing" is the region where *L* ≥ *g*. It also gives the lookback needed for a target miss rate once the gap distribution is known, which leads to the next result. Full tables: [`docs/miss-model-results.md`](docs/miss-model-results.md). These runs used PostgreSQL 16.15 on a 2-vCPU sandbox, not the October VM; see that file's threats.
+
+### 4.6 Unbounded transactions and a snapshot-xmin watermark (H1, RQ3 stretch), added December 2026
+
+H1's last clause says no fixed window is safe when transaction length is unbounded. To test it, hold times were drawn per transaction from a Pareto distribution (minimum 0.05 s, tail index 1.2, capped at 10 s so that runs end; median 0.09 s, maximum observed 7.8 s), with a sync every 0.25 s and the same hold times for every strategy within a repetition (`unbounded`, 5 repetitions of 400 changes).
+
+| Strategy | Missed of 2,000 | 95% interval | Model | Target rows written per run (median) |
+| --- | --- | --- | --- | --- |
+| Timestamp, no lookback | 910 | 43.3%–47.7% | 47.3% | 232 |
+| Timestamp, 0.5 s lookback | 50 | 1.9%–3.3% | 3.0% | 5,406 |
+| Timestamp, 1 s lookback | 25 | 0.85%–1.8% | 1.4% | 9,197 |
+| Timestamp, 2 s lookback | 10 | 0.27%–0.92% | 0.5% | 15,322 |
+| Timestamp, 4 s lookback | 5 | 0.11%–0.58% | 0.25% | 25,028 |
+| Snapshot-xmin watermark | 0 | ≤ 0.15% | | 1,026 |
+| Max-xmin cursor (control) | 905 | 43.1%–47.4% | | 234 |
+
+From 0.5 s up, each doubling of the window roughly halved the misses and multiplied the rows rewritten by 1.6 to 1.7. The model's predictions were within 0.5 points for every window of 0.5 s or more, and 1.8 points high with no window. Misses come in whole transactions of 5 rows, so 5 of 2,000 is one transaction in 400 and the per-change intervals are too narrow. With an uncapped tail of index 1.2, keeping the share of transactions longer than the window under 0.1% would need a window of about 16 s.
+
+The snapshot-xmin watermark (`strategies.xmin_sync`) stores `pg_snapshot_xmin(pg_current_snapshot())` from each sync, the oldest transaction still running at that moment, and next time reads every row version whose transaction id is at or above it. A transaction open at one sync is read again at the next, so a late commit becomes a re-read instead of a miss. It is the PostgreSQL counterpart of SQL Server's `MIN_ACTIVE_ROWVERSION`, documented by Microsoft as the fix for this race since 2005 SP2; we measure it rather than propose it. It missed 0 of 2,000 changes while writing about 4% of the rows the 4 s window wrote. With one transaction held open 10 s among 79 short ones, a 2 s window lost that transaction in 3 of 3 runs and the xmin watermark lost nothing, but its cost showed: the open transaction pins the watermark, so every sync re-read everything changed since it began (10,972 rows written per run, against 14,833 for the window). Because it uses no timestamps, the xmin watermark was also correct under identical stamps, clock skew and out-of-order stamps in the `matrix` conditions; like timestamp detection, it cannot see hard deletes.
+
+The control shows that the snapshot, not the transaction id, is what matters. A cursor on the largest row `xmin` seen missed 905 of 2,000, the same as no lookback, and 220 of 1,200 in the idle case: transaction ids are assigned at the first write, so a long transaction commits after rows with larger ids have moved the cursor past it. The control is a design we built, not a claim about any tool.
+
+The xmin filter as implemented is a full scan of the source per sync and assumes transaction-id epoch 0; a production version would store `pg_current_xact_id()` in an indexed column.
+
 ## 5. Discussion
 
-Overall, the results are less about which strategy is "best" and more about the assumptions each one quietly depends on. Timestamp detection is cheap, but it's only correct if a row's stamp is never older than the watermark by the time the row becomes visible. Identical stamps, skewed clocks, out-of-order stamps and long transactions all break that assumption, and they broke it in every case we tried. A lookback window fixes things only for gaps shorter than the window, and our numbers suggest you should size it with a margin rather than at the longest gap observed: one times the gap still lost a few changes in two settings, while twice the gap lost none. But the window multiplies the rows re-read on every sync, so there's a real tension between how often a pipeline runs and how large a window it can afford. A transaction left idle longer than the window will always be missed. A watermark based on PostgreSQL's snapshot information, which this project planned as an optional extension but did not build, would be one way around that limit.
+Overall, the results are less about which strategy is "best" and more about the assumptions each one quietly depends on. Timestamp detection is cheap, but it's only correct if a row's stamp is never older than the watermark by the time the row becomes visible. Identical stamps, skewed clocks, out-of-order stamps and long transactions all break that assumption, and they broke it in every case we tried. A lookback window fixes things only for gaps shorter than the window, and our numbers suggest you should size it with a margin rather than at the longest gap observed: one times the gap still lost a few changes in two settings, while twice the gap lost none. But the window multiplies the rows re-read on every sync, so there's a real tension between how often a pipeline runs and how large a window it can afford. A transaction left idle longer than the window will always be missed. A watermark based on PostgreSQL's snapshot information removes that limit (Section 4.6): it missed nothing where every fixed window failed, and paid instead in re-reads while a long transaction stayed open. Section 4.5 shows the whole trade-off is predictable from the gap distribution and the sync period.
 
 For hashing, the advice is pretty straightforward. An injective encoding like `row(...)::text` matched a full comparison in every condition and cost about 5% more CPU than the common sentinel-and-separator approach at a million rows, so there's not much reason to use either non-injective version. Hashing only pays off at low churn, though. In our runs at a million rows its edge over a full reload disappeared somewhere between 10% and 30% churn; at smaller tables the crossover came later (Table 5), and on other hardware or table shapes it will move.
 
@@ -381,9 +415,7 @@ Each direction below starts from a limitation of this study and could grow into 
 
 **Scale and hardware.** The crossovers were measured at up to a million rows on one VM. A cost model that predicts the crossover from table width, churn, and I/O and CPU capacity could be tested against larger tables and other machines. The harness already records rows read and written, WAL volume and CPU time per sync, which are the inputs such a model would need. A set-based CDC applier, loading decoded events into a staging table and merging them in one statement, would make CDC runtimes directly comparable with the other strategies.
 
-**An exact watermark for late commits.** A watermark taken from `pg_snapshot_xmin(pg_current_snapshot())` should never pass an uncommitted row, which would turn missed changes into delayed ones. This study planned but did not build it. The `late_commit` experiment could compare it with lookback windows directly, including the idle-transaction case, where the cost would show up as staleness instead of loss.
-
-**A model of the exposure window.** The miss rate depends on the gap distribution, the sync interval and the commit traffic that moves the watermark. A probabilistic model of these three could predict the lookback window needed for a target miss rate. The 291 `late_commit` runs give data to check such a model against.
+**The exposure window in real systems.** Sections 4.5 and 4.6 give a model that predicts misses from the gap distribution and the sync period, and a snapshot-xmin watermark that removes them at a re-read cost. Both were tested on synthetic gap distributions. Fitting the model to transaction-length distributions from production traces would turn it into a sizing rule for lookback windows, and would say when the xmin watermark's re-read cost under long transactions outweighs a window's losses.
 
 **Detectors that fail loudly.** Every failure measured here was silent. Cheap runtime checks, such as sampled reconciliation or row counts per watermark interval, could flag misses as they happen. The correctness oracle used here provides ground truth for measuring how often such detectors catch a miss and what they cost.
 
@@ -436,5 +468,7 @@ Linstedt, D., & Olschimke, M. (2015). *Building a scalable data warehouse with D
 PostgreSQL Global Development Group. (2024a). Date/time functions and operators: Current date/time. In *PostgreSQL 17 documentation*. https://www.postgresql.org/docs/17/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT
 
 PostgreSQL Global Development Group. (2024b). Logical replication message formats. In *PostgreSQL 17 documentation*. https://www.postgresql.org/docs/17/protocol-logicalrep-message-formats.html
+
+Microsoft. (n.d.). MIN_ACTIVE_ROWVERSION (Transact-SQL). Microsoft Learn. Retrieved December 2026, from https://learn.microsoft.com/en-us/sql/t-sql/functions/min-active-rowversion-transact-sql
 
 Vassiliadis, P. (2009). A survey of extract–transform–load technology. *International Journal of Data Warehousing and Mining, 5*(3), 1–27. https://doi.org/10.4018/jdwm.2009070101

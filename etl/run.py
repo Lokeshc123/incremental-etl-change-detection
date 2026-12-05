@@ -8,6 +8,7 @@ import inspect
 import json
 import os
 import platform
+import random
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +22,7 @@ from etl.cdc import cdc_setup, cdc_sync
 from etl.compare import compare
 from etl.db import connect, reset
 from etl.gen import MIX, SEED, Gen, apply, load, shift
-from etl.strategies import full_reload, hash_sync, timestamp_sync
+from etl.strategies import full_reload, hash_sync, max_xmin_sync, timestamp_sync, xmin_sync
 
 CLOCK = "clock_timestamp()"
 NO_HARD_DELETES = {k: v for k, v in MIX.items() if k != "delete"}
@@ -45,6 +46,8 @@ STRATEGIES = {
     "cdc_default_aware": _cdc("default", True),
     "cdc_full_naive": _cdc("full", False),
     "cdc_full_aware": _cdc("full", True),
+    "xmin": {"sync": xmin_sync},
+    "max_xmin": {"sync": max_xmin_sync},
 }
 
 
@@ -104,16 +107,21 @@ def same_timestamp(conn, gen, sync, stamp, k):
     return 2 * k
 
 
-def late_commit(conn, gen, sync, stamp, k, writers=4, per_tx=5, think=0.0, hold=0.3, interval=0.05, beat=0.01):
+def late_commit(conn, gen, sync, stamp, k, writers=4, per_tx=5, think=0.0, hold=0.3, interval=0.05, beat=0.01,
+                holds=None, phase=0.0):
     """Concurrent writers stamp rows, then hold the transaction open for `hold` s; sync runs every `interval` s.
 
     `think` is time spent in the transaction before the write. now() is fixed when the transaction
     opens, so only a now() stamp counts `think` towards the gap between stamp and commit.
     A heartbeat session commits a one-row update every `beat` s: the short transactions that carry
     the newest committed stamp past the ones still open. Returns k, the changes made in held transactions.
+    `holds`, if given, is one hold time per transaction (in transaction order) and replaces `hold`.
+    `phase` delays the sync loop's first sync, so that sync times are not locked to the writers' start.
     """
     *changes, (_, pulse) = gen.updates(k + 1)  # distinct rows, so no writer waits on another's lock
     txs = [changes[i:i + per_tx] for i in range(0, k, per_tx)]
+    if holds is not None and len(holds) != len(txs):
+        raise ValueError(f"{len(holds)} holds for {len(txs)} transactions")
     done = threading.Event()
 
     def heartbeat():
@@ -126,15 +134,16 @@ def late_commit(conn, gen, sync, stamp, k, writers=4, per_tx=5, think=0.0, hold=
     def writer(w):
         with connect() as c:
             time.sleep(w * (think + hold) / writers)  # stagger the writers' commits
-            for tx in txs[w::writers]:
+            for j in range(w, len(txs), writers):
                 c.execute("select pg_sleep(%s)", [think])
-                apply(c, tx, stamp)
-                time.sleep(hold)
+                apply(c, txs[j], stamp)
+                time.sleep(hold if holds is None else holds[j])
                 c.commit()
 
     with ThreadPoolExecutor(writers + 1) as pool:
         futures = [pool.submit(writer, w) for w in range(writers)] + [pool.submit(heartbeat)]
         try:
+            time.sleep(phase)
             while not all(f.done() for f in futures[:-1]):
                 sync(conn)
                 time.sleep(interval)
@@ -250,6 +259,100 @@ def late_commit_sweep(out, n=2000, k=200, stamps=("now()", CLOCK), thinks=(0.0, 
         reset(conn)
 
 
+def _held_run(conn, strategy, sync_fn, n, k, hold, interval, phase, holds=None):
+    """One late-commit run with a timed sync. Returns the measurements shared by the two experiments below.
+
+    `row_gaps` is commit time minus stamp for every row the held transactions changed, the input the
+    miss-rate model needs. The heartbeat row is left out by its gap (it commits within a millisecond;
+    the shortest hold here is 20 ms).
+    """
+    gen, _, _ = prepare(conn, strategy, n)
+    timing = {"syncs": 0, "sync_seconds": 0.0, "first": None, "last": None}
+
+    def sync(conn):
+        start = time.perf_counter()
+        sync_fn(conn)
+        timing["sync_seconds"] += time.perf_counter() - start
+        timing["syncs"] += 1
+        timing["first"] = timing["first"] or start
+        timing["last"] = start
+
+    started = conn.execute("select clock_timestamp()").fetchone()[0]
+
+    def run():
+        late_commit(conn, gen, sync, CLOCK, k, hold=hold, interval=interval, holds=holds, phase=phase)
+        timing["loop_syncs"] = timing["syncs"]
+        timing["loop_span"] = timing["last"] - timing["first"] if timing["first"] else 0.0
+        sync(conn)
+
+    cost_ = measure(conn, run)
+    gaps = [g for (g,) in conn.execute(
+        "select extract(epoch from pg_xact_commit_timestamp(xmin) - updated_at)::float8"
+        " from src.items where updated_at >= %s", [started]).fetchall() if g > 0.005]
+    # mean time from one sync's start to the next, over the syncs made while the writers ran
+    period = timing["loop_span"] / (timing["loop_syncs"] - 1) if timing["loop_syncs"] > 1 else None
+    return {"changes": k, **compare(conn), "syncs": timing["syncs"], "sync_seconds": timing["sync_seconds"],
+            "sync_period": period, "phase": phase, "tgt_rows_written": cost_["tgt_rows_written"],
+            "src_rows_read": cost_["src_rows_read"], "row_gaps": [round(g, 5) for g in sorted(gaps)]}
+
+
+def miss_model(out, n=2000, k=400, holds=(0.02, 0.05, 0.1, 0.2, 0.4), intervals=(0.1, 0.25, 0.5, 1.0),
+               lookbacks=(0, 0.5), reps=5):
+    """Out-of-sample test of the miss-rate model: P(miss) = clamp((gap - lookback) / sync period, 0, 1).
+
+    Timestamp detection with clock_timestamp(). `lookbacks` are multiples of the hold. The grid is chosen
+    so that most cells fall strictly between 0% and 100%, where the model can be wrong. Each run starts
+    its sync loop at a seeded random phase in [0, interval).
+    """
+    rng = random.Random(SEED)
+    with connect() as conn:
+        for hold, interval, m, rep in product(holds, intervals, lookbacks, range(reps)):
+            lookback = m * hold
+            sync_fn = partial(timestamp_sync, lookback=f"{lookback} seconds")
+            r = _held_run(conn, "ts_clock", sync_fn, n, k, hold, interval, rng.uniform(0, interval))
+            out({"hold": hold, "interval": interval, "lookback": lookback, "rep": rep, **r})
+        reset(conn)
+
+
+def pareto_holds(seed, count, xm=0.05, alpha=1.2, cap=10.0):
+    """Heavy-tailed hold times: Pareto with minimum xm and tail index alpha, capped so a run ends."""
+    r = random.Random(seed)
+    return [min(cap, xm * (1 - r.random()) ** (-1 / alpha)) for _ in range(count)]
+
+
+def unbounded(out, n=2000, k=400, interval=0.25, lookbacks=(0, 0.5, 1, 2, 4), reps=5,
+              xm=0.05, alpha=1.2, cap=10.0, idle=(10.0, 2.0), idle_reps=3, max_xmin=False):
+    """H1's last clause and RQ3's stretch goal: no fixed lookback is safe when transaction length is
+    unbounded, and a snapshot-xmin watermark turns those misses into re-reads.
+
+    Hold times are heavy-tailed (pareto_holds). Within a repetition every strategy sees the same holds.
+    `idle` is (hold, lookback): one transaction held open for `hold` s among short ones, the
+    idle-in-transaction case, run with that lookback and with the xmin watermark.
+    `max_xmin=True` runs only the max-xmin cursor control (strategies.max_xmin_sync) on the same seeds.
+    """
+    txs = k // 5
+    strategies = [(f"lookback {lb}s", "ts_clock", partial(timestamp_sync, lookback=f"{lb} seconds"))
+                  for lb in lookbacks] + [("xmin watermark", "xmin", xmin_sync)]
+    idle_strategies = [(f"lookback {idle[1]}s", "ts_clock", partial(timestamp_sync, lookback=f"{idle[1]} seconds")),
+                       ("xmin watermark", "xmin", xmin_sync)]
+    if max_xmin:
+        strategies = idle_strategies = [("max-xmin cursor", "max_xmin", max_xmin_sync)]
+    rng = random.Random(SEED + 1)
+    with connect() as conn:
+        for rep in range(reps):
+            holds = pareto_holds(SEED + rep, txs, xm, alpha, cap)
+            for name, strategy, fn in strategies:
+                r = _held_run(conn, strategy, fn, n, k, xm, interval, rng.uniform(0, interval), holds)
+                out({"case": "pareto", "strategy": name, "rep": rep, "holds": [round(h, 4) for h in holds], **r})
+        idle_hold, idle_lb = idle
+        holds = [idle_hold] + [xm] * (txs - 1)
+        for rep in range(idle_reps):
+            for name, strategy, fn in idle_strategies:
+                r = _held_run(conn, strategy, fn, n, k, xm, interval, rng.uniform(0, interval), holds)
+                out({"case": "idle", "strategy": name, "rep": rep, "holds": holds, **r})
+        reset(conn)
+
+
 def cost(out, sizes=(10_000, 100_000, 1_000_000), churns=(0.001, 0.01, 0.1, 0.3, 0.6, 1.0), reps=3,
          strategies=("full_reload", "hash_naive", "hash_sentinel", "hash_injective", "ts_clock",
                      "cdc_default_aware", "cdc_full_aware")):
@@ -273,7 +376,10 @@ def cost(out, sizes=(10_000, 100_000, 1_000_000), churns=(0.001, 0.01, 0.1, 0.3,
         reset(conn)
 
 
-EXPERIMENTS = {"matrix": matrix, "late_commit": late_commit_sweep, "cost": cost}
+EXPERIMENTS = {"matrix": matrix, "late_commit": late_commit_sweep, "cost": cost,
+               "miss_model": miss_model, "unbounded": unbounded,
+               "matrix_xmin": partial(matrix, strategies=("xmin",)),
+               "unbounded_max_xmin": partial(unbounded, max_xmin=True)}
 
 # Small grids for a smoke run of the harness. Not for the write-up.
 QUICK = {
@@ -281,6 +387,9 @@ QUICK = {
     "late_commit": {"n": 300, "k": 40, "thinks": (0.2,), "holds": (0.1,), "intervals": (0.02,),
                     "lookbacks": (0, 2), "idle": (), "reps": 1},
     "cost": {"sizes": (500, 2000), "churns": (0.01, 0.5), "reps": 1},
+    "miss_model": {"n": 300, "k": 40, "holds": (0.05,), "intervals": (0.1,), "lookbacks": (0,), "reps": 1},
+    "matrix_xmin": {"n": 300, "k": 40},
+    "unbounded": {"n": 300, "k": 40, "lookbacks": (0,), "reps": 1, "cap": 1.0, "idle": (1.0, 0.5), "idle_reps": 1},
 }
 
 

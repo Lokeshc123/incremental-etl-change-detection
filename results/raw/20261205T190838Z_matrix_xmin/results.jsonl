@@ -1,0 +1,11 @@
+{"condition": "baseline", "strategy": "xmin", "changes": 600, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "hard_delete", "strategy": "xmin", "changes": 200, "missed_insert": 0, "missed_delete": 200, "missed_update": 0, "misapplied": 0}
+{"condition": "soft_delete", "strategy": "xmin", "changes": 200, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "unchanged_toast", "strategy": "xmin", "changes": 200, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "same_timestamp", "strategy": "xmin", "changes": 400, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "clock_skew_ahead", "strategy": "xmin", "changes": 400, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "clock_skew_behind", "strategy": "xmin", "changes": 400, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "out_of_order", "strategy": "xmin", "changes": 600, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "null_shift", "strategy": "xmin", "changes": 200, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "delim_shift", "strategy": "xmin", "changes": 156, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}
+{"condition": "long_tx", "strategy": "xmin", "changes": 200, "missed_insert": 0, "missed_delete": 0, "missed_update": 0, "misapplied": 0}

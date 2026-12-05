@@ -40,6 +40,52 @@ def hash_sync(conn, encoding="injective"):
     conn.commit()
 
 
+def xmin_sync(conn):
+    """Upsert source row versions written by transactions that were not yet finished at the previous sync.
+
+    The watermark is pg_snapshot_xmin of the previous sync's snapshot: the oldest transaction still
+    running then. A row version whose transaction id is below it was already committed and visible to
+    that sync, so it was picked up then; everything at or above it is read again now. An open
+    transaction therefore holds the watermark back instead of being skipped: late commits become
+    re-reads, not misses. One statement, so the rows and the new watermark come from one snapshot.
+
+    Assumes the transaction-id epoch is 0 (xmin::text::xid8), true for a fresh cluster and for every
+    run here. A production version would store pg_current_xact_id() in an indexed column instead:
+    filtering on xmin is a full scan of the source. Hard deletes leave no row and are not picked up.
+    """
+    conn.execute(f"""
+        with s as (
+            select {_cols} from src.items
+            where xmin::text::xid8 >= (select x from tgt.xmin_watermark)
+        ), up as (
+            insert into tgt.items ({_cols}) select * from s
+            on conflict (id) do update set {_set}
+        )
+        update tgt.xmin_watermark set x = pg_snapshot_xmin(pg_current_snapshot())
+    """)
+    conn.commit()
+
+
+def max_xmin_sync(conn):
+    """Control for xmin_sync: a cursor on the largest row xmin seen so far, with no snapshot.
+
+    Looks as safe as xmin_sync but is not: a transaction id is assigned at the transaction's first write,
+    not at commit, so a long transaction can commit after rows with larger ids have moved the cursor
+    past it. Same epoch-0 assumption and full scan as xmin_sync.
+    """
+    conn.execute(f"""
+        with s as (
+            select {_cols}, xmin::text::xid8 as x from src.items
+            where xmin::text::xid8 > (select x from tgt.xmin_watermark)
+        ), up as (
+            insert into tgt.items ({_cols}) select {_cols} from s
+            on conflict (id) do update set {_set}
+        )
+        update tgt.xmin_watermark set x = greatest(x, (select max(x) from s))
+    """)
+    conn.commit()
+
+
 def timestamp_sync(conn, lookback="0 seconds"):
     """Upsert source rows stamped after (watermark - lookback), then move the watermark to the newest stamp seen.
 

@@ -1,0 +1,43 @@
+{
+  "experiment": "unbounded",
+  "quick": false,
+  "seed": 20260101,
+  "params": {
+    "n": 2000,
+    "k": 400,
+    "interval": 0.25,
+    "lookbacks": [
+      0,
+      0.5,
+      1,
+      2,
+      4
+    ],
+    "reps": 5,
+    "xm": 0.05,
+    "alpha": 1.2,
+    "cap": 10.0,
+    "idle": [
+      10.0,
+      2.0
+    ],
+    "idle_reps": 3
+  },
+  "postgres": "PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit",
+  "settings": {
+    "autovacuum": "on",
+    "default_toast_compression": "pglz",
+    "fsync": "on",
+    "max_parallel_workers_per_gather": "0",
+    "max_wal_size": "1024",
+    "shared_buffers": "16384",
+    "synchronous_commit": "on",
+    "track_commit_timestamp": "on",
+    "wal_level": "logical",
+    "work_mem": "4096"
+  },
+  "python": "3.13.18",
+  "psycopg": "3.3.6",
+  "libpq": 180006,
+  "platform": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39"
+}
